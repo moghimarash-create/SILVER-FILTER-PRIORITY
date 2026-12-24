@@ -53,7 +53,7 @@ PERSIAN_WEEKLY_DAYS_LABELS: Dict[str, str] = {
     "3D": "هفته ۳ روزه (3D)",
 }
 
-PRIORITY_CHAINS_SCHEMA_VERSION = 4
+PRIORITY_CHAINS_SCHEMA_VERSION = 5
 
 # Walk-Forward (`Date < Target`) Daily Priority Formulas for 94-Column Silver Dataset (100% Day Coverage)
 DEFAULT_PRIORITY_CHAINS: List[Dict[str, Any]] = [
@@ -64,19 +64,18 @@ DEFAULT_PRIORITY_CHAINS: List[Dict[str, Any]] = [
         "is_discovery_slot": False,
         "is_empty": False,
         "slot_type": "builtin",
-        "name": "فرمول اولویت ۱ · نقره‌ای مرجع (DAY ← Dom_Elem_2 ← Fast5_Net ← Channel_B ← PRIM-3 ← Retro ← Air)",
+        "name": "فرمول اولویت ۱ · نقره‌ای مرجع (DAY ← Fast5_Yang ← Air_Score ← Opposite_Weight ← Opposite_Count ← Earth_Count)",
         "method_badge": "SILVER-DAILY-90+",
         "order_mode": "priority",
         "min_samples": 5,
         "max_cap": None,
         "steps": [
             {"col_key": "DAY", "mode": "exact", "tolerance": 0.0, "enabled": True},
-            {"col_key": "Dom_Elem_2", "mode": "exact", "tolerance": 0.0, "enabled": True},
-            {"col_key": "Fast5_Net", "mode": "range", "tolerance": 7.9208, "enabled": True},
-            {"col_key": "Channel_B_Score", "mode": "range", "tolerance": 6.94, "enabled": True},
-            {"col_key": "ELE-PRIM-3", "mode": "exact", "tolerance": 0.0, "enabled": True},
-            {"col_key": "Retro_Count", "mode": "exact", "tolerance": 0.0, "enabled": True},
-            {"col_key": "Air_Count", "mode": "range", "tolerance": 1.0, "enabled": True},
+            {"col_key": "Fast5_Yang", "mode": "range", "tolerance": 2.8724, "enabled": True},
+            {"col_key": "Air_Score", "mode": "range", "tolerance": 1.2312, "enabled": True},
+            {"col_key": "Opposite_Weight", "mode": "range", "tolerance": 5.44, "enabled": True},
+            {"col_key": "Opposite_Count", "mode": "range", "tolerance": 2.0, "enabled": True},
+            {"col_key": "Earth_Count", "mode": "range", "tolerance": 1.0, "enabled": True},
         ],
     },
     {
@@ -184,18 +183,17 @@ DEFAULT_WEEKLY_PRIORITY_CHAINS: List[Dict[str, Any]] = [
         "is_discovery_slot": False,
         "is_empty": False,
         "slot_type": "builtin",
-        "name": "فرمول هفتگی ۱ · پیش‌فرض جمع خام (Channel_D ← Fast5_Net ← ELE-P-3 ← Fast_Outer_Sync ← Opposite_W ← Fire_Cnt)",
+        "name": "فرمول اولویت ۱ هفتگی · نقره‌ای مرجع (Friend_Weight ← Channel_C ← PRIM-2 ← Yin_Score ← Channel_B)",
         "method_badge": "SILVER-WEEKLY-RAW-DEFAULT",
         "order_mode": "priority",
-        "min_samples": 4,
+        "min_samples": 5,
         "max_cap": None,
         "steps": [
-            {"col_key": "Channel_D_Score", "mode": "range", "tolerance": 14.625, "enabled": True},
-            {"col_key": "Fast5_Net", "mode": "range", "tolerance": 18.984, "enabled": True},
-            {"col_key": "ELE-P-3", "mode": "range", "tolerance": 1.0, "enabled": True},
-            {"col_key": "Fast_Outer_Sync", "mode": "exact", "tolerance": 0.0, "enabled": True},
-            {"col_key": "Opposite_Weight", "mode": "range", "tolerance": 11.55, "enabled": True},
-            {"col_key": "Fire_Count", "mode": "range", "tolerance": 6.7, "enabled": True},
+            {"col_key": "Friend_Weight", "mode": "range", "tolerance": 9.36, "enabled": True},
+            {"col_key": "Channel_C_Score", "mode": "range", "tolerance": 11.19, "enabled": True},
+            {"col_key": "ELE-PRIM-2", "mode": "range", "tolerance": 2.0, "enabled": True},
+            {"col_key": "Yin_Score", "mode": "range", "tolerance": 10.5332, "enabled": True},
+            {"col_key": "Channel_B_Score", "mode": "range", "tolerance": 23.98, "enabled": True},
         ],
     },
     {
@@ -411,7 +409,7 @@ def build_virtual_ensemble_chains(timeframe: str = "daily") -> List[Dict[str, An
                 "name": spec["name"],
                 "method_badge": spec["method_badge"],
                 "order_mode": "priority",
-                "min_samples": 4 if tf_k == "weekly" else 5,
+                "min_samples": 5,
                 "max_cap": None,
                 "steps": [],
             }
@@ -435,6 +433,50 @@ ALL_DISCOVERY_SLOT_IDS: Dict[str, Tuple[str, int, str, str]] = {
     for (slot_id, slot_num, prefix_lbl, badge_code) in items
 }
 
+DEFAULT_DISCOVERY_SLOT_DEFAULTS: Dict[str, Dict[str, Any]] = {
+    "daily_discovery_1": {
+        "min_samples": 5,
+        "steps": [
+            {"col_key": "DAY", "mode": "exact", "tolerance": 0.0, "enabled": True, "label": "DAY (دقیق)"},
+            {"col_key": "Fast5_Yang", "mode": "range", "tolerance": 2.8724, "enabled": True, "label": "Fast5_Yang (±2.8724)"},
+            {"col_key": "Air_Score", "mode": "range", "tolerance": 1.2312, "enabled": True, "label": "Air_Score (±1.2312)"},
+            {"col_key": "Opposite_Weight", "mode": "range", "tolerance": 9.52, "enabled": True, "label": "Opposite_Weight (±9.52)"},
+            {"col_key": "Interaction_Regime", "mode": "exact", "tolerance": 0.0, "enabled": True, "label": "Interaction_Regime (دقیق)"},
+            {"col_key": "Retro_Count", "mode": "range", "tolerance": 1.0, "enabled": True, "label": "Retro_Count (±1)"},
+        ],
+    },
+    "daily_discovery_2": {
+        "min_samples": 5,
+        "steps": [
+            {"col_key": "DAY", "mode": "exact", "tolerance": 0.0, "enabled": True, "label": "DAY (دقیق)"},
+            {"col_key": "Air_Score", "mode": "range", "tolerance": 2.4624, "enabled": True, "label": "Air_Score (±2.4624)"},
+            {"col_key": "Opposite_Pct", "mode": "range", "tolerance": 2.586, "enabled": True, "label": "Opposite_Pct (±2.586)"},
+            {"col_key": "ELE-FINAL-2", "mode": "range", "tolerance": 1.0, "enabled": True, "label": "ELE-FINAL-2 (±1)"},
+            {"col_key": "ELE-P-4", "mode": "range", "tolerance": 1.0, "enabled": True, "label": "ELE-P-4 (±1)"},
+            {"col_key": "ELE-FINAL-3", "mode": "exact", "tolerance": 0.0, "enabled": True, "label": "ELE-FINAL-3 (دقیق)"},
+        ],
+    },
+    "weekly_discovery_1": {
+        "min_samples": 4,
+        "steps": [
+            {"col_key": "ELE-PRIM-2", "mode": "exact", "tolerance": 0.0, "enabled": True, "label": "ELE-PRIM-2 (دقیق)"},
+            {"col_key": "ELE-FINAL-3", "mode": "exact", "tolerance": 0.0, "enabled": True, "label": "ELE-FINAL-3 (دقیق)"},
+            {"col_key": "ELE-P-4", "mode": "exact", "tolerance": 0.0, "enabled": True, "label": "ELE-P-4 (دقیق)"},
+            {"col_key": "Astro_Power_Raw", "mode": "range", "tolerance": 70.637, "enabled": True, "label": "Astro_Power_Raw (±70.637)"},
+            {"col_key": "Spread_C_vs_B", "mode": "range", "tolerance": 35.84, "enabled": True, "label": "Spread_C_vs_B (±35.84)"},
+        ],
+    },
+    "weekly_discovery_2": {
+        "min_samples": 4,
+        "steps": [
+            {"col_key": "ELE-PRIM-2", "mode": "exact", "tolerance": 0.0, "enabled": True, "label": "ELE-PRIM-2 (دقیق)"},
+            {"col_key": "ELE-FINAL-3", "mode": "exact", "tolerance": 0.0, "enabled": True, "label": "ELE-FINAL-3 (دقیق)"},
+            {"col_key": "ELE-P-4", "mode": "exact", "tolerance": 0.0, "enabled": True, "label": "ELE-P-4 (دقیق)"},
+            {"col_key": "Astro_Power_Raw", "mode": "range", "tolerance": 70.637, "enabled": True, "label": "Astro_Power_Raw (±70.637)"},
+        ],
+    },
+}
+
 
 def build_empty_discovery_slot(slot_id: str) -> Dict[str, Any]:
     tf_key, slot_num, prefix_lbl, badge_code = ALL_DISCOVERY_SLOT_IDS[slot_id]
@@ -445,6 +487,7 @@ def build_empty_discovery_slot(slot_id: str) -> Dict[str, Any]:
         "is_discovery_slot": True,
         "discovery_slot": slot_num,
         "is_empty": True,
+        "user_cleared": True,
         "slot_type": f"discovery_{slot_num}",
         "name": f"{prefix_lbl} (خالی — آماده ذخیره از بهینه‌ساز)",
         "method_badge": badge_code,
@@ -452,6 +495,31 @@ def build_empty_discovery_slot(slot_id: str) -> Dict[str, Any]:
         "min_samples": 4 if tf_key == "weekly" else 5,
         "max_cap": None,
         "steps": [],
+    }
+
+
+def build_default_discovery_slot(slot_id: str) -> Dict[str, Any]:
+    import copy
+
+    tf_key, slot_num, _, badge_code = ALL_DISCOVERY_SLOT_IDS[slot_id]
+    spec = DEFAULT_DISCOVERY_SLOT_DEFAULTS.get(slot_id)
+    if not spec or not spec.get("steps"):
+        return build_empty_discovery_slot(slot_id)
+    steps_copy = copy.deepcopy(spec["steps"])
+    return {
+        "id": slot_id,
+        "timeframe": tf_key,
+        "locked_builtin": False,
+        "is_discovery_slot": True,
+        "discovery_slot": slot_num,
+        "is_empty": False,
+        "slot_type": f"discovery_{slot_num}",
+        "name": build_discovery_slot_title(slot_id, steps_copy),
+        "method_badge": badge_code,
+        "order_mode": "priority",
+        "min_samples": int(spec.get("min_samples") or (4 if tf_key == "weekly" else 5)),
+        "max_cap": None,
+        "steps": steps_copy,
     }
 
 

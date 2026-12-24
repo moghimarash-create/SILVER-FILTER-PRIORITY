@@ -133,7 +133,7 @@ export const AutoRunTab: React.FC<Props> = ({
                 : 'bg-cyan-50 text-cyan-950 border-cyan-300'
             }`}
           >
-            {data?.method_badge || (isWeekly ? 'SILVER-WEEKLY-RAW-DEFAULT' : 'SILVER-WEEKLY-90+')}
+            {data?.method_badge || (isWeekly ? 'SILVER-WEEKLY-RAW-DEFAULT' : 'SILVER-DAILY-90+')}
           </span>
 
           <span className="inline-flex items-center gap-1 rounded bg-sky-50 border border-sky-200 px-2 py-0.5 text-[11px] font-bold text-sky-800">

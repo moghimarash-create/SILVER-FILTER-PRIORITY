@@ -511,6 +511,7 @@ class StorageManager:
             DEFAULT_PRIORITY_CHAINS,
             DEFAULT_WEEKLY_PRIORITY_CHAINS,
             DISCOVERY_SLOT_SPECS,
+            build_default_discovery_slot,
             build_discovery_slot_title,
             build_empty_discovery_slot,
         )
@@ -531,7 +532,10 @@ class StorageManager:
                 steps_list = list(c_copy.get("steps") or [])
                 is_emp = bool(c_copy.get("is_empty", False)) or len(steps_list) == 0
                 if is_emp:
-                    disc_by_id[cid] = build_empty_discovery_slot(cid)
+                    if bool(c_copy.get("user_cleared", False)):
+                        disc_by_id[cid] = build_empty_discovery_slot(cid)
+                    else:
+                        disc_by_id[cid] = build_default_discovery_slot(cid)
                 else:
                     disc_by_id[cid] = {
                         "id": cid,
@@ -567,12 +571,12 @@ class StorageManager:
 
         daily_out: List[Dict[str, Any]] = copy.deepcopy(DEFAULT_PRIORITY_CHAINS)
         for slot_id, _, _, _ in DISCOVERY_SLOT_SPECS["daily"]:
-            daily_out.append(disc_by_id.get(slot_id) or build_empty_discovery_slot(slot_id))
+            daily_out.append(disc_by_id.get(slot_id) or build_default_discovery_slot(slot_id))
         daily_out.extend(custom_daily)
 
         weekly_out: List[Dict[str, Any]] = copy.deepcopy(DEFAULT_WEEKLY_PRIORITY_CHAINS)
         for slot_id, _, _, _ in DISCOVERY_SLOT_SPECS["weekly"]:
-            weekly_out.append(disc_by_id.get(slot_id) or build_empty_discovery_slot(slot_id))
+            weekly_out.append(disc_by_id.get(slot_id) or build_default_discovery_slot(slot_id))
         weekly_out.extend(custom_weekly)
 
         return daily_out + weekly_out

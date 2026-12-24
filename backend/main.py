@@ -1246,14 +1246,30 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
             else chains_state["active_chain"]
         )
         override_orders: Optional[List[int]] = None
-        if not dumped_filters and req_chain and req_chain.get("is_ensemble"):
+        if not dumped_filters and req_chain and (req_chain.get("is_ensemble") or payload.chain_id):
+            fallback_b = next(
+                (c for c in chains_state["chains"] if c.get("locked_builtin") and not c.get("is_ensemble")),
+                req_chain,
+            )
+            exp_steps = (
+                []
+                if req_chain.get("is_ensemble")
+                else (
+                    fallback_b.get("steps") or []
+                    if (req_chain.get("is_empty") and not req_chain.get("steps"))
+                    else (req_chain.get("steps") or [])
+                )
+            )
             auto_exp = smart_engine.run_auto_for_target(
                 profile_id=prof["id"],
                 parquet_path=pq_path,
                 conn=None,
                 tbl="",
                 target_date=payload.target_date,
-                chain_steps=[],
+                chain_steps=exp_steps,
+                min_samples=int(req_chain.get("min_samples", 5)),
+                max_cap=req_chain.get("max_cap"),
+                order_mode=str(req_chain.get("order_mode") or "priority"),
                 include_today=False,
                 custom_base_price=payload.custom_base_price,
                 scaling_mode=payload.scaling_mode,
@@ -1261,7 +1277,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
                 custom_strike=payload.custom_strike,
                 timeframe=eff_tf,
                 reference_chains=chains_state["chains"],
-                ensemble_id=req_chain["id"],
+                ensemble_id=req_chain["id"] if req_chain.get("is_ensemble") else None,
             )
             export_kalshi = auto_exp.get("kalshi_targets")
             override_orders = auto_exp.get("matched_row_orders")
@@ -1837,7 +1853,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
             min_s = (
                 int(extra["min_samples"])
                 if extra.get("min_samples") is not None
-                else int(target_chain.get("min_samples", 4 if eff_timeframe == "weekly" else 5))
+                else int(target_chain.get("min_samples", 5))
             )
             max_c = (
                 extra.get("max_cap")

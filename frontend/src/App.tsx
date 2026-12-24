@@ -34,6 +34,23 @@ interface WorkingChainDraft {
   order_mode: 'priority' | 'largest_freq';
 }
 
+export const LOCKED_SILVER_DAILY_BASE1_STEPS: ChainStep[] = [
+  { col_key: 'DAY', mode: 'exact', tolerance: 0, enabled: true },
+  { col_key: 'Fast5_Yang', mode: 'range', tolerance: 2.8724, enabled: true },
+  { col_key: 'Air_Score', mode: 'range', tolerance: 1.2312, enabled: true },
+  { col_key: 'Opposite_Weight', mode: 'range', tolerance: 5.44, enabled: true },
+  { col_key: 'Opposite_Count', mode: 'range', tolerance: 2, enabled: true },
+  { col_key: 'Earth_Count', mode: 'range', tolerance: 1, enabled: true },
+];
+
+export const LOCKED_SILVER_WEEKLY_BASE1_STEPS: ChainStep[] = [
+  { col_key: 'Friend_Weight', mode: 'range', tolerance: 9.36, enabled: true },
+  { col_key: 'Channel_C_Score', mode: 'range', tolerance: 11.19, enabled: true },
+  { col_key: 'ELE-PRIM-2', mode: 'range', tolerance: 2, enabled: true },
+  { col_key: 'Yin_Score', mode: 'range', tolerance: 10.5332, enabled: true },
+  { col_key: 'Channel_B_Score', mode: 'range', tolerance: 23.98, enabled: true },
+];
+
 export const App: React.FC = () => {
   const emptyUploadInputRef = useRef<HTMLInputElement | null>(null);
   const [timeframe, setTimeframe] = useState<TimeframeMode>('daily');
@@ -174,7 +191,7 @@ export const App: React.FC = () => {
         setTimeframe(nextTf);
         setChains(tfChains);
         setActiveChainId(tfActiveId);
-        setMinSamples(tfActiveChain?.min_samples ?? (nextTf === 'weekly' ? 4 : 5));
+        setMinSamples(tfActiveChain?.min_samples ?? 5);
         setCustomBasePrice(null);
         setManualFilters([]);
         setIncludeToday(false);
@@ -263,8 +280,9 @@ export const App: React.FC = () => {
   // Fallback starter steps when user selects an empty discovery slot before saving into it
   const starterBuiltinSteps = useMemo(() => {
     const base = chains.find((c) => c.locked_builtin && !c.is_ensemble) || chains[0];
-    return base?.steps || [];
-  }, [chains]);
+    if (base?.steps && base.steps.length > 0) return base.steps;
+    return timeframe === 'weekly' ? LOCKED_SILVER_WEEKLY_BASE1_STEPS : LOCKED_SILVER_DAILY_BASE1_STEPS;
+  }, [chains, timeframe]);
 
   const effectiveSteps = useMemo<ChainStep[]>(() => {
     if (!activeChain || activeChain.is_ensemble) return [];
@@ -531,7 +549,7 @@ export const App: React.FC = () => {
         }
         setChains(res.chains);
         setActiveChainId(res.active_chain_id);
-        setMinSamples(res.active_chain?.min_samples ?? (timeframe === 'weekly' ? 4 : 5));
+        setMinSamples(res.active_chain?.min_samples ?? 5);
       } catch (err: unknown) {
         notify(err instanceof Error ? err.message : 'خطا در ذخیره فرمول اولویت', true);
         throw err;
@@ -558,6 +576,23 @@ export const App: React.FC = () => {
       // Locked built-in formulas (and empty discovery placeholders prior to explicit slot save)
       // update live in memory without mutating protected built-ins on disk
       if (activeChain.locked_builtin || activeChain.is_empty) {
+        if (activeChain.locked_builtin) {
+          const norm = (arr: ChainStep[]) =>
+            arr.map((s) => ({
+              col_key: s.col_key,
+              mode: s.mode,
+              tolerance: Number(s.tolerance || 0),
+              enabled: s.enabled !== false,
+            }));
+          const sameAsLocked =
+            JSON.stringify(norm(nextSteps)) === JSON.stringify(norm(activeChain.steps || [])) &&
+            nextOrderMode === (activeChain.order_mode || 'priority') &&
+            nextMinSamples === (activeChain.min_samples ?? 5);
+          if (sameAsLocked) {
+            setWorkingDraft(null);
+            return;
+          }
+        }
         setWorkingDraft({
           chainId: activeChain.id,
           steps: nextSteps,
@@ -733,7 +768,7 @@ export const App: React.FC = () => {
             isLockedDraftModified={isLockedDraftModified}
             onRevertLockedDraft={() => {
               setWorkingDraft(null);
-              setMinSamples(activeChain?.min_samples ?? (timeframe === 'weekly' ? 4 : 5));
+              setMinSamples(activeChain?.min_samples ?? 5);
             }}
             formulaConsensus={autoData?.formula_consensus}
             scorecardWindow={weeklyWindow}

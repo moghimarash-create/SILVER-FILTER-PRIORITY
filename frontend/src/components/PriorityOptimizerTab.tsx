@@ -103,7 +103,7 @@ export const PriorityOptimizerTab: React.FC<Props> = ({
   useEffect(() => {
     setResults([]);
     setMetaInfo(null);
-    setMinSamples(activeChain?.min_samples ?? (isWeekly ? 4 : 5));
+    setMinSamples(activeChain?.min_samples ?? 5);
     setMaxSteps(isWeekly ? 5 : 6);
     setTargetWindow('composite');
   }, [timeframe, activeChain?.min_samples, isWeekly]);

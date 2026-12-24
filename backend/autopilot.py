@@ -2869,7 +2869,7 @@ class AutoPilotScheduler:
             if (target_chain.get("is_empty") and not target_chain.get("steps"))
             else target_chain["steps"]
         )
-        min_s = int(target_chain.get("min_samples", 4 if timeframe == "weekly" else 5))
+        min_s = int(target_chain.get("min_samples", 5))
         max_c = target_chain.get("max_cap")
         ord_m = str(target_chain.get("order_mode") or "priority")
         cs_enabled = bool(cfg["consensus_sizing_enabled"])
@@ -4009,7 +4009,7 @@ class AutoPilotScheduler:
                         tbl="",
                         target_date=eff_date,
                         chain_steps=steps,
-                        min_samples=int(target_chain.get("min_samples", 4 if eff_tf == "weekly" else 5)),
+                        min_samples=int(target_chain.get("min_samples", 5)),
                         max_cap=target_chain.get("max_cap"),
                         include_today=False,
                         order_mode=str(target_chain.get("order_mode") or "priority"),

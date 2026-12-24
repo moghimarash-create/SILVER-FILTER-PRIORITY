@@ -1439,11 +1439,27 @@ class DuckDBEngine:
         bold_font = Font(bold=True)
 
         # Sheet 1: Summary_And_Funnel
+        from .smart_narrowing import DEFAULT_PRIORITY_CHAINS, DEFAULT_WEEKLY_PRIORITY_CHAINS
+
+        default_base1_name = (
+            DEFAULT_WEEKLY_PRIORITY_CHAINS[0]["name"]
+            if weekly_only
+            else DEFAULT_PRIORITY_CHAINS[0]["name"]
+        )
         ws1 = wb.active
         ws1.title = "Summary_And_Funnel"
         ws1.append([f"{SERVICE_CODE} — گزارش تحلیلی فیلتر دیتابیس ۹۴ ستونی نقره"])
         ws1["A1"].font = Font(bold=True, size=13)
-        ws1.append(["پروفایل داده", profile.get("name", ""), "تب شیت", profile.get("sheet_tab", "")])
+        ws1.append(
+            [
+                "پروفایل داده",
+                profile.get("name", ""),
+                "تب شیت",
+                profile.get("sheet_tab", ""),
+                "فرمول پایه ۱ قفل‌شده مرجع",
+                default_base1_name,
+            ]
+        )
         ws1.append(
             [
                 "تاریخ هدف",

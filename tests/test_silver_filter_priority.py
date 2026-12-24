@@ -920,3 +920,167 @@ def test_silver_prices_and_fractional_strikes_above_50_usd(tmp_path: Path) -> No
     assert plan_55["legs"][1]["floor_strike"] == 55.50
     assert plan_55["legs"][1]["strike_display"] == "> $55.50"
 
+
+def test_locked_silver_base1_daily_weekly_and_discovery_slot_preservation(tmp_path: Path) -> None:
+    """
+    Verify locked Silver Base 1 chains (Daily & Weekly), initial Discovery 1 & 2 defaults,
+    permanent lock protection against overwrite/delete, and 100% preservation of existing
+    user-saved discovery slots & Parquet dataset on an existing /app/data volume.
+    """
+    import json
+    from backend.storage import StorageManager
+
+    # 1. Fresh DATA_DIR initializes locked Silver Base 1 + initial Silver Discovery 1 & 2 defaults
+    fresh_app = create_app(data_dir=tmp_path / "fresh_silver_chains")
+    with TestClient(fresh_app) as client:
+        d_res = client.get("/api/chains?timeframe=daily")
+        assert d_res.status_code == 200
+        d_json = d_res.json()
+        d_chains = {c["id"]: c for c in d_json["chains"]}
+
+        base1_d = d_chains["silver-weekly-90plus"]
+        assert d_json["active_chain_id"] == "silver-weekly-90plus"
+        assert base1_d["locked_builtin"] is True
+        assert base1_d["min_samples"] == 5
+        assert base1_d["order_mode"] == "priority"
+        assert [(s["col_key"], s["mode"], float(s["tolerance"])) for s in base1_d["steps"]] == [
+            ("DAY", "exact", 0.0),
+            ("Fast5_Yang", "range", 2.8724),
+            ("Air_Score", "range", 1.2312),
+            ("Opposite_Weight", "range", 5.44),
+            ("Opposite_Count", "range", 2.0),
+            ("Earth_Count", "range", 1.0),
+        ]
+
+        disc1_d = d_chains["daily_discovery_1"]
+        assert disc1_d["is_empty"] is False
+        assert [(s["col_key"], s["mode"], float(s["tolerance"])) for s in disc1_d["steps"]] == [
+            ("DAY", "exact", 0.0),
+            ("Fast5_Yang", "range", 2.8724),
+            ("Air_Score", "range", 1.2312),
+            ("Opposite_Weight", "range", 9.52),
+            ("Interaction_Regime", "exact", 0.0),
+            ("Retro_Count", "range", 1.0),
+        ]
+
+        disc2_d = d_chains["daily_discovery_2"]
+        assert disc2_d["is_empty"] is False
+        assert [(s["col_key"], s["mode"], float(s["tolerance"])) for s in disc2_d["steps"]] == [
+            ("DAY", "exact", 0.0),
+            ("Air_Score", "range", 2.4624),
+            ("Opposite_Pct", "range", 2.586),
+            ("ELE-FINAL-2", "range", 1.0),
+            ("ELE-P-4", "range", 1.0),
+            ("ELE-FINAL-3", "exact", 0.0),
+        ]
+
+        w_res = client.get("/api/chains?timeframe=weekly")
+        assert w_res.status_code == 200
+        w_json = w_res.json()
+        w_chains = {c["id"]: c for c in w_json["chains"]}
+
+        base1_w = w_chains["silver-weekly-raw-default"]
+        assert w_json["active_chain_id"] == "silver-weekly-raw-default"
+        assert base1_w["locked_builtin"] is True
+        assert base1_w["min_samples"] == 5
+        assert base1_w["order_mode"] == "priority"
+        assert [(s["col_key"], s["mode"], float(s["tolerance"])) for s in base1_w["steps"]] == [
+            ("Friend_Weight", "range", 9.36),
+            ("Channel_C_Score", "range", 11.19),
+            ("ELE-PRIM-2", "range", 2.0),
+            ("Yin_Score", "range", 10.5332),
+            ("Channel_B_Score", "range", 23.98),
+        ]
+
+        disc1_w = w_chains["weekly_discovery_1"]
+        assert disc1_w["is_empty"] is False
+        assert [(s["col_key"], s["mode"], float(s["tolerance"])) for s in disc1_w["steps"]] == [
+            ("ELE-PRIM-2", "exact", 0.0),
+            ("ELE-FINAL-3", "exact", 0.0),
+            ("ELE-P-4", "exact", 0.0),
+            ("Astro_Power_Raw", "range", 70.637),
+            ("Spread_C_vs_B", "range", 35.84),
+        ]
+
+        disc2_w = w_chains["weekly_discovery_2"]
+        assert disc2_w["is_empty"] is False
+        assert [(s["col_key"], s["mode"], float(s["tolerance"])) for s in disc2_w["steps"]] == [
+            ("ELE-PRIM-2", "exact", 0.0),
+            ("ELE-FINAL-3", "exact", 0.0),
+            ("ELE-P-4", "exact", 0.0),
+            ("Astro_Power_Raw", "range", 70.637),
+        ]
+
+        # Locked Base 1 cannot be overwritten or deleted
+        r_ow = client.post(
+            "/api/chains",
+            json={
+                "timeframe": "daily",
+                "chain_id": "silver-weekly-90plus",
+                "steps": [{"col_key": "DAY", "mode": "exact", "tolerance": 0.0, "enabled": True}],
+            },
+        )
+        assert r_ow.status_code == 400
+        r_del = client.post(
+            "/api/chains",
+            json={"timeframe": "daily", "delete_chain_id": "silver-weekly-90plus"},
+        )
+        assert r_del.status_code == 400
+
+        # Explicit user clear on discovery slot keeps it empty until reset_defaults
+        r_clr = client.post(
+            "/api/chains",
+            json={"timeframe": "daily", "delete_chain_id": "daily_discovery_1"},
+        )
+        assert r_clr.status_code == 200
+        cleared_d1 = next(c for c in r_clr.json()["chains"] if c["id"] == "daily_discovery_1")
+        assert cleared_d1["is_empty"] is True
+
+    # 2. Existing /app/data volume migration (schema_version 4 -> 5) preserves user-saved discovery slots 100%
+    existing_dir = tmp_path / "existing_app_data"
+    (existing_dir / "datasets").mkdir(parents=True, exist_ok=True)
+    custom_disc_steps = [{"col_key": "GEO-FIG", "mode": "exact", "tolerance": 0.0, "enabled": True}]
+    with open(existing_dir / "priority_chains.json", "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "schema_version": 4,
+                "active_chain_id": "silver-weekly-90plus",
+                "active_weekly_chain_id": "silver-weekly-raw-default",
+                "chains": [
+                    {
+                        "id": "daily_discovery_1",
+                        "timeframe": "daily",
+                        "is_discovery_slot": True,
+                        "is_empty": False,
+                        "min_samples": 7,
+                        "steps": custom_disc_steps,
+                    },
+                    {
+                        "id": "weekly_discovery_2",
+                        "timeframe": "weekly",
+                        "is_discovery_slot": True,
+                        "is_empty": False,
+                        "min_samples": 6,
+                        "steps": custom_disc_steps,
+                    },
+                ],
+            },
+            f,
+        )
+
+    st_mig = StorageManager(data_dir=existing_dir)
+    d_mig = {c["id"]: c for c in st_mig.load_chains_state("daily")["chains"]}
+    w_mig = {c["id"]: c for c in st_mig.load_chains_state("weekly")["chains"]}
+
+    # Locked Base 1 upgraded to native Silver Rank #1
+    assert d_mig["silver-weekly-90plus"]["steps"][1]["col_key"] == "Fast5_Yang"
+    assert w_mig["silver-weekly-raw-default"]["steps"][0]["col_key"] == "Friend_Weight"
+    assert w_mig["silver-weekly-raw-default"]["min_samples"] == 5
+
+    # User's saved discovery slots in /app/data were NOT wiped
+    assert d_mig["daily_discovery_1"]["steps"] == custom_disc_steps
+    assert d_mig["daily_discovery_1"]["min_samples"] == 7
+    assert w_mig["weekly_discovery_2"]["steps"] == custom_disc_steps
+    assert w_mig["weekly_discovery_2"]["min_samples"] == 6
+
+

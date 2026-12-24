@@ -481,10 +481,10 @@ export const DailyReportTab: React.FC<Props> = ({
           </optgroup>
         )}
         {nonEnsembles.length > 0 && (
-          <optgroup label="📌 فرمول‌های پایه و اسلات‌های کشف">
+          <optgroup label="📌 فرمول‌های پایه قفل‌شده و اسلات‌های کشف">
             {nonEnsembles.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.name}
+                {c.locked_builtin && !c.name.startsWith('🔒') ? `🔒 ${c.name}` : c.name}
               </option>
             ))}
           </optgroup>
