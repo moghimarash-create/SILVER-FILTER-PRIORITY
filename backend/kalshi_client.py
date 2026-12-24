@@ -39,7 +39,9 @@ from .asset_config import (
     WEEKLY_SERIES_TICKER,
     WEEKLY_STRIKE_STEP_USD,
     assert_silver_ticker_isolation,
+    is_forbidden_foreign_client_order_id,
     is_silver_series_ticker,
+    normalize_and_assert_silver_client_order_id,
 )
 
 NY_TZ = ZoneInfo("America/New_York")
@@ -654,7 +656,7 @@ def build_v2_event_order_payload(
         raise ValueError("قیمت تبدیل‌شده پایه YES خارج از محدوده ۰.۰۱ تا ۰.۹۹ دلار است.")
 
     assert_silver_ticker_isolation(clean_ticker)
-    cid = (client_order_id or "").strip() or f"{CLIENT_ORDER_ID_PREFIX}-{uuid.uuid4().hex[:16]}"
+    cid = normalize_and_assert_silver_client_order_id(client_order_id, uuid.uuid4().hex[:16])
     payload: Dict[str, Any] = {
         "ticker": clean_ticker,
         "client_order_id": cid,
@@ -3799,6 +3801,8 @@ class KalshiTradingManager:
             trades = self._load_paper_trades()
             total_today = 0.0
             for t in trades:
+                if t.get("ticker") and not is_silver_series_ticker(str(t.get("ticker"))):
+                    continue
                 st = t.get("status")
                 if st not in ("open", "resting", "settled"):
                     continue
@@ -4011,7 +4015,9 @@ class KalshiTradingManager:
                 for od in ord_raw.get("orders") or []:
                     if isinstance(od, dict):
                         norm_od = self._normalize_resting_order_dict(od)
-                        if is_silver_series_ticker(norm_od.get("ticker"), extra_allowed_prefixes=prefixes):
+                        if is_silver_series_ticker(
+                            norm_od.get("ticker"), extra_allowed_prefixes=prefixes
+                        ) and not is_forbidden_foreign_client_order_id(norm_od.get("client_order_id")):
                             resting_orders.append(norm_od)
             except Exception as exc:
                 live_error = str(exc)
@@ -4173,6 +4179,8 @@ class KalshiTradingManager:
             tkr_up = tkr.upper()
             ev_up = str(no_item.get("event_ticker") or "").strip().upper()
             if not oid or not tkr or not is_silver_series_ticker(tkr_up):
+                continue
+            if is_forbidden_foreign_client_order_id(no_item.get("client_order_id")):
                 continue
             if oid in excl_oids or tkr_up in excl_tkrs:
                 continue
@@ -6179,12 +6187,27 @@ class KalshiTradingManager:
         clean_mkt = (market_ticker or "").strip()
         if clean_mkt:
             assert_silver_ticker_isolation(clean_mkt)
-        else:
-            st_check = self.fetch_order_status(oid)
+
+        st_check: Optional[Dict[str, Any]] = None
+        try:
+            st_check = self.fetch_order_status(oid, market_ticker=clean_mkt or None)
+        except Exception:
+            if not clean_mkt:
+                raise
+
+        if isinstance(st_check, dict):
             raw_ord = st_check.get("raw") if isinstance(st_check.get("raw"), dict) else {}
             live_tkr = str(raw_ord.get("ticker") or st_check.get("ticker") or "").strip()
-            assert_silver_ticker_isolation(live_tkr)
-            clean_mkt = live_tkr
+            live_cid = str(raw_ord.get("client_order_id") or st_check.get("client_order_id") or "").strip()
+            if is_forbidden_foreign_client_order_id(live_cid):
+                raise ValueError(
+                    f"ایزولاسیون اکانت مشترک کالشی: سفارش '{oid}' دارای پیشوند طلا ('{live_cid}') است و لغو آن توسط سرویس نقره مسدود شد."
+                )
+            if live_tkr:
+                assert_silver_ticker_isolation(live_tkr)
+                clean_mkt = live_tkr
+            elif not clean_mkt:
+                assert_silver_ticker_isolation(live_tkr)
 
         params: Optional[Dict[str, Any]] = {"market_ticker": clean_mkt} if clean_mkt else None
 

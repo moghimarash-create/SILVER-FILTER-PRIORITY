@@ -33,6 +33,7 @@ from .asset_config import (
     PRICE_DECIMALS,
     WEEKLY_SERIES_TICKER,
     assert_silver_ticker_isolation,
+    is_forbidden_foreign_client_order_id,
     is_silver_series_ticker,
 )
 from .engine import DuckDBEngine
@@ -1592,6 +1593,10 @@ class AutoPilotScheduler:
                         if (
                             l_status in ("RESTING", "PARTIAL") or ord_status in ("RESTING", "PARTIAL")
                         ) and (is_past_cancel_after or market_settled_now):
+                            if not is_silver_series_ticker(
+                                tkr, extra_allowed_prefixes=prefixes
+                            ) or is_forbidden_foreign_client_order_id(str(lg.get("client_order_id") or "")):
+                                continue
                             c_info = self.kalshi_manager.safe_cancel_order_and_read_fills(
                                 oid,
                                 market_ticker=tkr,
@@ -2185,7 +2190,7 @@ class AutoPilotScheduler:
                     }
                 open_events_by_tkr[ev_tkr]["markets"].append(nm)
 
-            # Enrich settlement_date from /events if missing on market payload
+            # Enrich settlement_date & settlement_time_et (including early holiday closes like 13:45 EST) from /events
             try:
                 ev_res = self.kalshi_manager._cached_public_get(
                     cache_key=f"events:{s_tkr}",
@@ -2195,7 +2200,7 @@ class AutoPilotScheduler:
                 )
                 for ev in ev_res.get("events") or []:
                     ev_tkr = str(ev.get("event_ticker") or "")
-                    if ev_tkr in open_events_by_tkr and not open_events_by_tkr[ev_tkr].get("settlement_date"):
+                    if ev_tkr in open_events_by_tkr:
                         ny_d, ny_t = extract_ny_settlement_date_and_time(ev, event_ticker=ev_tkr)
                         if ny_d:
                             open_events_by_tkr[ev_tkr]["settlement_date"] = ny_d
@@ -2224,7 +2229,7 @@ class AutoPilotScheduler:
                 for d in (audit.get("dates") or [])
                 if str(d.get("actual_dir") or "").upper() == "PENDING"
             }
-            # Prefer KXGOLDD exact PENDING match first, then Friday final-24h KXGOLDW
+            # Prefer KXSILVERD exact PENDING match first, then Friday final-24h KXSILVERW
             ordered_daily = sorted(
                 candidates,
                 key=lambda e: (
@@ -2249,7 +2254,7 @@ class AutoPilotScheduler:
                 "رویداد باز روزانه منطبق با تاریخ PENDING دیتاست (یا در پنجره ۲۴ساعته مجاز) یافت نشد.",
             )
 
-        # WEEKLY mode: match open KXGOLDW settlement_date to PENDING weekly row (`week_start_date <= sd <= week_end_date`)
+        # WEEKLY mode: match open KXSILVERW settlement_date to PENDING weekly row (`week_start_date <= sd <= week_end_date`)
         pending_weeks = [
             w
             for w in (audit.get("weekly_dates") or [])

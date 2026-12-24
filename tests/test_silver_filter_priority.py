@@ -1084,3 +1084,459 @@ def test_locked_silver_base1_daily_weekly_and_discovery_slot_preservation(tmp_pa
     assert w_mig["weekly_discovery_2"]["min_samples"] == 6
 
 
+def test_series_ticker_discovery_early_holiday_1345_and_sub50_quarter_strikes_and_consensus_multipliers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Verify open event discovery for KXSILVERD / KXSILVERW runs strictly via `series_ticker`
+    without assuming a fixed `-17` suffix, accurately parsing early holiday closes (`13:45 EST`
+    on `KXSILVERD-26DEC2413`), `< $50` 2-decimal `$0.25` strikes (`38.25`, `38.50`, `38.75`, `39.00`),
+    and consensus budget multipliers (`3/3 -> 1.0x`, `2/3 -> 0.50x`).
+    """
+    from zoneinfo import ZoneInfo
+    from backend.smart_narrowing import SmartNarrowingEngine
+
+    c3 = SmartNarrowingEngine.build_consensus_sizing_meta(
+        predicted_dir="UP",
+        is_ensemble=True,
+        ensemble_meta={"agree_count": 3, "total_members": 3},
+        consensus_sizing_enabled=True,
+    )
+    assert c3["multiplier"] == 1.0
+    assert c3["effective_multiplier"] == 1.0
+
+    c2 = SmartNarrowingEngine.build_consensus_sizing_meta(
+        predicted_dir="UP",
+        is_ensemble=True,
+        ensemble_meta={"agree_count": 2, "total_members": 3},
+        consensus_sizing_enabled=True,
+    )
+    assert c2["multiplier"] == 0.5
+    assert c2["effective_multiplier"] == 0.5
+
+    app = create_app(data_dir=tmp_path / "holiday_series_discovery")
+    with TestClient(app) as client:
+        # Ingest Silver dataset whose pending dates include an early-close date
+        silver_bytes = _build_94col_xlsx_bytes(start_price=38.25, settled_days=30, pending_days=3)
+        r_up = client.post(
+            "/api/datasets/silver/upload",
+            files={
+                "file": (
+                    "silver_sub50_holiday.xlsx",
+                    silver_bytes,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+        assert r_up.status_code == 200
+        pending_date = r_up.json()["audit"]["first_pending_date"]
+        dt_obj = datetime.date.fromisoformat(pending_date)
+        mon_abbr = dt_obj.strftime("%b").upper()
+        # Non-17 early holiday event ticker suffix `13` settling at 13:45 ET!
+        early_ev_ticker = f"KXSILVERD-{str(dt_obj.year)[2:]}{mon_abbr}{dt_obj.day:02d}13"
+        close_iso_utc = (
+            datetime.datetime(dt_obj.year, dt_obj.month, dt_obj.day, 13, 45, 0, tzinfo=ZoneInfo("America/New_York"))
+            .astimezone(datetime.timezone.utc)
+            .strftime("%Y-%m-%dT%H:%M:%SZ")
+        )
+
+        raw_holiday_markets = [
+            {
+                "ticker": f"{early_ev_ticker}-T38.25",
+                "event_ticker": early_ev_ticker,
+                "series_ticker": "KXSILVERD",
+                "strike_type": "greater",
+                "floor_strike": 38.25,
+                "yes_bid": 61,
+                "yes_ask": 65,
+                "no_bid": 35,
+                "no_ask": 39,
+                "status": "active",
+                "close_time": close_iso_utc,
+            },
+            {
+                "ticker": f"{early_ev_ticker}-T38.50",
+                "event_ticker": early_ev_ticker,
+                "series_ticker": "KXSILVERD",
+                "strike_type": "greater",
+                "floor_strike": 38.50,
+                "yes_bid": 48,
+                "yes_ask": 52,
+                "no_bid": 48,
+                "no_ask": 52,
+                "status": "active",
+                "close_time": close_iso_utc,
+            },
+            {
+                "ticker": f"{early_ev_ticker}-T38.75",
+                "event_ticker": early_ev_ticker,
+                "series_ticker": "KXSILVERD",
+                "strike_type": "greater",
+                "floor_strike": 38.75,
+                "yes_bid": 34,
+                "yes_ask": 38,
+                "no_bid": 62,
+                "no_ask": 66,
+                "status": "active",
+                "close_time": close_iso_utc,
+            },
+            {
+                "ticker": f"{early_ev_ticker}-T39",
+                "event_ticker": early_ev_ticker,
+                "series_ticker": "KXSILVERD",
+                "strike_type": "greater",
+                "floor_strike": 39.00,
+                "yes_bid": 20,
+                "yes_ask": 24,
+                "no_bid": 76,
+                "no_ask": 80,
+                "status": "active",
+                "close_time": close_iso_utc,
+            },
+        ]
+
+        queried_endpoints: List[tuple[str, Dict[str, Any]]] = []
+
+        def _mock_cached_public_get(
+            cache_key: str,
+            endpoint_path: str,
+            params: Dict[str, Any] | None = None,
+            force_refresh: bool = False,
+        ) -> Dict[str, Any]:
+            p = dict(params or {})
+            queried_endpoints.append((endpoint_path, p))
+            if endpoint_path == "/markets" and p.get("series_ticker") == "KXSILVERD":
+                return {"markets": raw_holiday_markets}
+            if endpoint_path == "/markets" and p.get("series_ticker") == "KXSILVERW":
+                return {"markets": []}
+            if endpoint_path == "/events" and p.get("series_ticker") == "KXSILVERD":
+                return {
+                    "events": [
+                        {
+                            "event_ticker": early_ev_ticker,
+                            "series_ticker": "KXSILVERD",
+                            "title": f"Silver price on {pending_date} at 1:45 PM ET?",
+                            "sub_title": f"{pending_date} at 1:45 PM ET",
+                            "strike_date": close_iso_utc,
+                        }
+                    ]
+                }
+            if endpoint_path == "/events" and p.get("series_ticker") == "KXSILVERW":
+                return {"events": []}
+            if endpoint_path == f"/events/{early_ev_ticker}":
+                return {
+                    "event": {
+                        "event_ticker": early_ev_ticker,
+                        "series_ticker": "KXSILVERD",
+                        "title": f"Silver price on {pending_date} at 1:45 PM ET?",
+                        "sub_title": f"{pending_date} at 1:45 PM ET",
+                        "strike_date": close_iso_utc,
+                    },
+                    "markets": raw_holiday_markets,
+                }
+            raise AssertionError(f"Unexpected public endpoint: {endpoint_path} {p}")
+
+        mgr: KalshiTradingManager = app.state.kalshi_manager
+        monkeypatch.setattr(mgr, "_cached_public_get", _mock_cached_public_get)
+
+        # 1. Autopilot _discover_open_event_and_pending_target finds early 13:45 ET event via series_ticker
+        prof, pq_path = app.state.autopilot._resolve_active_profile_and_parquet()
+        open_ev, matched_date, skip_note = app.state.autopilot._discover_open_event_and_pending_target(
+            prof=prof,
+            pq_path=pq_path,
+            timeframe="daily",
+            now_utc=datetime.datetime.now(datetime.timezone.utc),
+        )
+        assert skip_note is None
+        assert matched_date == pending_date
+        assert open_ev is not None
+        assert open_ev["event_ticker"] == early_ev_ticker
+        assert "13:45" in str(open_ev["settlement_time_et"])
+        assert [m["floor_strike"] for m in open_ev["markets"]] == [38.25, 38.50, 38.75, 39.00]
+        assert any(ep == "/markets" and prm.get("series_ticker") == "KXSILVERD" for ep, prm in queried_endpoints)
+
+        # 2. Verify 3/3 (1.0x -> $50.00) vs 2/3 (0.50x -> $25.00) budget sizing on <$50 $0.25 strikes
+        plan_3of3 = mgr._select_dual_atm_pullback_pair(
+            markets=open_ev["markets"],
+            predicted_dir="UP",
+            bankroll_usd=1010.0,
+            max_order_usd=50.0,
+            remaining_daily_exposure_usd=201.0,
+            consensus_sizing=c3,
+            signal_win_prob=0.90,
+        )
+        plan_2of3 = mgr._select_dual_atm_pullback_pair(
+            markets=open_ev["markets"],
+            predicted_dir="UP",
+            bankroll_usd=1010.0,
+            max_order_usd=50.0,
+            remaining_daily_exposure_usd=201.0,
+            consensus_sizing=c2,
+            signal_win_prob=0.90,
+        )
+        assert plan_3of3["available"] is True and plan_2of3["available"] is True
+        assert plan_3of3["recommended_budget_usd"] == 50.0
+        assert plan_2of3["recommended_budget_usd"] == 25.0
+        assert plan_3of3["legs"][0]["floor_strike"] == 38.50
+        assert plan_3of3["legs"][1]["floor_strike"] == 38.25
+        assert plan_3of3["legs"][1]["cancel_after_et"] == "11:30"
+
+
+def test_autopilot_1130_cancel_and_client_order_id_strictly_isolated_from_gold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Guarantee 100% shared-account isolation between Silver and Gold:
+    1. Silver `client_order_id` always starts with `sfp-` and rejects any `gfp` / `gfp-*` ID.
+    2. `cancel_order` blocks DELETE even if a Silver `market_ticker` was passed when the live
+       order on Kalshi actually belongs to `KXGOLDD`/`KXGOLDW` or carries `client_order_id="gfp-*"`.
+    3. Autopilot `11:30 ET` Leg 2 auto-expiration cancels ONLY `KXSILVERD`/`KXSILVERW` (`sfp-*`)
+       resting orders and NEVER cancels or touches `KXGOLDD`/`KXGOLDW` (`gfp-*`) orders.
+    """
+    from zoneinfo import ZoneInfo
+
+    # 1. client_order_id prefix enforcement
+    with pytest.raises(ValueError):
+        build_v2_event_order_payload(
+            ticker="KXSILVERD-26DEC2413-T38.50",
+            action="buy",
+            outcome="YES",
+            count=5,
+            price_cents=50,
+            client_order_id="gfp-p1-foreign-gold",
+        )
+    auto_prefixed = build_v2_event_order_payload(
+        ticker="KXSILVERD-26DEC2413-T38.50",
+        action="buy",
+        outcome="YES",
+        count=5,
+        price_cents=50,
+        client_order_id="custom123",
+    )
+    assert auto_prefixed["client_order_id"] == "sfp-custom123"
+
+    app = create_app(data_dir=tmp_path / "iso_1130_cancel")
+    mgr: KalshiTradingManager = app.state.kalshi_manager
+    ap = app.state.autopilot
+
+    monkeypatch.setattr(
+        mgr,
+        "_resolve_credentials_and_settings",
+        lambda: {
+            "has_credentials": True,
+            "api_key_id": "shared-acct-key",
+            "private_key_pem": "MOCK",
+            "env": "prod",
+            "paper_bankroll_usd": 1010.0,
+            "max_order_usd": 50.0,
+            "max_daily_exposure_usd": 201.0,
+        },
+    )
+
+    deleted_order_ids: List[str] = []
+
+    def _mock_kalshi_req(method: str, path: str = "", endpoint_path: str = "", **kwargs: Any) -> Dict[str, Any]:
+        ep = path or endpoint_path
+        if method == "DELETE":
+            oid_del = ep.rsplit("/", 1)[-1]
+            if "gold" in oid_del:
+                raise AssertionError(f"CRITICAL ISOLATION BREACH: attempted DELETE on Gold order {oid_del}!")
+            deleted_order_ids.append(oid_del)
+            return {
+                "order": {
+                    "order_id": oid_del,
+                    "ticker": "KXSILVERD-26DEC2413-T38.25",
+                    "client_order_id": "sfp-pbk-silver2",
+                    "status": "canceled",
+                    "fill_count": 0,
+                    "remaining_count": 0,
+                }
+            }
+        if "/portfolio/balance" in ep:
+            return {"balance": 125000, "portfolio_value": 45000}
+        if "/portfolio/positions" in ep:
+            return {
+                "market_positions": [
+                    {"ticker": "KXGOLDD-26DEC2417-T2650", "position": 30, "market_exposure_dollars": "15.00"},
+                    {"ticker": "KXSILVERD-26DEC2413-T38.50", "position": 40, "market_exposure_dollars": "20.80"},
+                ]
+            }
+        if ep.endswith("/orders/ord-gold-sneaky"):
+            return {
+                "order": {
+                    "order_id": "ord-gold-sneaky",
+                    "ticker": "KXGOLDD-26DEC2417-T2640",
+                    "client_order_id": "gfp-pbk-gold2",
+                    "status": "resting",
+                    "fill_count": 0,
+                    "remaining_count": 20,
+                }
+            }
+        if ep.endswith("/orders/ord-gfp-cid"):
+            return {
+                "order": {
+                    "order_id": "ord-gfp-cid",
+                    "ticker": "KXSILVERD-26DEC2413-T38.25",
+                    "client_order_id": "gfp-foreign-id",
+                    "status": "resting",
+                    "fill_count": 0,
+                    "remaining_count": 10,
+                }
+            }
+        if ep.endswith("/orders/ord-silver-pbk-2"):
+            st_now = "canceled" if "ord-silver-pbk-2" in deleted_order_ids else "resting"
+            rem_now = 0 if "ord-silver-pbk-2" in deleted_order_ids else 24
+            return {
+                "order": {
+                    "order_id": "ord-silver-pbk-2",
+                    "ticker": "KXSILVERD-26DEC2413-T38.25",
+                    "client_order_id": "sfp-pbk-silver2",
+                    "status": st_now,
+                    "fill_count": 0,
+                    "remaining_count": rem_now,
+                }
+            }
+        if "/portfolio/orders" in ep:
+            return {
+                "orders": [
+                    {
+                        "order_id": "ord-gold-sneaky",
+                        "client_order_id": "gfp-pbk-gold2",
+                        "ticker": "KXGOLDD-26DEC2417-T2640",
+                        "side": "yes",
+                        "action": "buy",
+                        "status": "resting",
+                        "yes_price": 45,
+                        "remaining_count": 20,
+                    },
+                    {
+                        "order_id": "ord-silver-pbk-2",
+                        "client_order_id": "sfp-pbk-silver2",
+                        "ticker": "KXSILVERD-26DEC2413-T38.25",
+                        "side": "yes",
+                        "action": "buy",
+                        "status": "resting",
+                        "yes_price": 45,
+                        "remaining_count": 24,
+                    },
+                ]
+            }
+        return {}
+
+    monkeypatch.setattr(mgr, "_request_kalshi", _mock_kalshi_req)
+    monkeypatch.setattr(
+        mgr,
+        "_cached_public_get",
+        lambda cache_key, endpoint_path, params=None, force_refresh=False: {
+            "market": {
+                "ticker": "KXSILVERD-26DEC2413-T38.25",
+                "event_ticker": "KXSILVERD-26DEC2413",
+                "strike_type": "greater",
+                "floor_strike": 38.25,
+                "yes_bid": 58,
+                "yes_ask": 62,
+                "no_bid": 38,
+                "no_ask": 42,
+                "status": "active",
+            }
+        },
+    )
+
+    # 2. Even if caller passes a Silver market_ticker, cancel_order verifies live order status & blocks Gold/gfp!
+    with pytest.raises(ValueError):
+        mgr.cancel_order("ord-gold-sneaky", market_ticker="KXSILVERD-26DEC2413-T38.25")
+    with pytest.raises(ValueError):
+        mgr.cancel_order("ord-gfp-cid", market_ticker="KXSILVERD-26DEC2413-T38.25")
+    assert deleted_order_ids == []
+
+    # 3. Seed an OPEN LIVE Silver report AND a corrupted/foreign Gold report, then run 11:30 ET sweep at 11:31 ET
+    ap._save_reports(
+        [
+            {
+                "report_id": "rep-foreign-gold-must-ignore",
+                "target_date": "2026-12-24",
+                "timeframe": "daily",
+                "event_ticker": "KXGOLDD-26DEC2417",
+                "execution_mode": "LIVE",
+                "status": "OPEN",
+                "legs": [
+                    {
+                        "role": "pullback_limit",
+                        "ticker": "KXGOLDD-26DEC2417-T2640",
+                        "side": "YES",
+                        "order_id": "ord-gold-sneaky",
+                        "client_order_id": "gfp-pbk-gold2",
+                        "requested_contracts": 20,
+                        "contracts": 20,
+                        "filled_contracts": 0,
+                        "remaining_contracts": 20,
+                        "entry_price_cents": 45,
+                        "cancel_after_et": "11:30",
+                        "order_status": "RESTING",
+                        "leg_status": "RESTING",
+                    }
+                ],
+            },
+            {
+                "report_id": "rep-silver-live-20261224",
+                "target_date": "2026-12-24",
+                "timeframe": "daily",
+                "event_ticker": "KXSILVERD-26DEC2413",
+                "execution_mode": "LIVE",
+                "status": "OPEN",
+                "legs": [
+                    {
+                        "role": "atm_50",
+                        "ticker": "KXSILVERD-26DEC2413-T38.50",
+                        "side": "YES",
+                        "order_id": "ord-silver-p1",
+                        "client_order_id": "sfp-p1-silver1",
+                        "requested_contracts": 40,
+                        "contracts": 40,
+                        "filled_contracts": 40,
+                        "remaining_contracts": 0,
+                        "entry_price_cents": 52,
+                        "total_cost_usd": 21.50,
+                        "fee_dollars": 0.70,
+                        "order_status": "FILLED",
+                        "leg_status": "OPEN",
+                    },
+                    {
+                        "role": "pullback_limit",
+                        "ticker": "KXSILVERD-26DEC2413-T38.25",
+                        "side": "YES",
+                        "order_id": "ord-silver-pbk-2",
+                        "client_order_id": "sfp-pbk-silver2",
+                        "requested_contracts": 24,
+                        "contracts": 24,
+                        "filled_contracts": 0,
+                        "remaining_contracts": 24,
+                        "entry_price_cents": 45,
+                        "committed_cost_usd": 11.01,
+                        "total_cost_usd": 0.0,
+                        "cancel_after_et": "11:30",
+                        "order_status": "RESTING",
+                        "leg_status": "RESTING",
+                    },
+                ],
+            },
+        ]
+    )
+
+    dt_1131_et = datetime.datetime(2026, 12, 24, 11, 31, 0, tzinfo=ZoneInfo("America/New_York")).astimezone(
+        datetime.timezone.utc
+    )
+    rec_sum = ap.reconcile_open_positions(now_utc=dt_1131_et)
+    assert rec_sum["checked_open_reports"] == 1
+    assert deleted_order_ids == ["ord-silver-pbk-2"]
+
+    saved_reps = {r["report_id"]: r for r in ap._load_reports()}
+    assert saved_reps["rep-foreign-gold-must-ignore"]["legs"][0]["leg_status"] == "RESTING"
+    silver_leg2 = saved_reps["rep-silver-live-20261224"]["legs"][1]
+    assert silver_leg2["leg_status"] == "CANCELED"
+    assert silver_leg2["order_status"] == "CANCELED"
+    assert silver_leg2["total_cost_usd"] == 0.0
+    assert silver_leg2["committed_cost_usd"] == 0.0
+
+
+

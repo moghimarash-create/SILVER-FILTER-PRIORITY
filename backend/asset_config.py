@@ -56,6 +56,41 @@ EXPORT_XLSX_FILENAME: str = "silver_filter_priority_export.xlsx"
 DAILY_REPORTS_XLSX_PREFIX: str = "silver_daily_position_reports"
 AUTH_COOKIE_NAME: str = "silver_fp_auth"
 CLIENT_ORDER_ID_PREFIX: str = "sfp"
+FORBIDDEN_FOREIGN_CLIENT_ORDER_ID_PREFIXES: Tuple[str, ...] = ("gfp",)
+
+
+def is_forbidden_foreign_client_order_id(client_order_id: Optional[str]) -> bool:
+    """Return True if `client_order_id` belongs to a foreign service (e.g. Gold `gfp` / `gfp-*`)."""
+    cid = str(client_order_id or "").strip().lower()
+    if not cid:
+        return False
+    for forbidden in FORBIDDEN_FOREIGN_CLIENT_ORDER_ID_PREFIXES:
+        fb = forbidden.lower()
+        if cid == fb or cid.startswith(f"{fb}-") or cid.startswith(fb):
+            return True
+    return False
+
+
+def normalize_and_assert_silver_client_order_id(
+    client_order_id: Optional[str],
+    fallback_suffix: str,
+) -> str:
+    """
+    Guarantee 100% of Silver Kalshi orders carry the dedicated `sfp` prefix and
+    explicitly block any foreign `gfp` / `gfp-*` `client_order_id`.
+    """
+    raw = str(client_order_id or "").strip()
+    if is_forbidden_foreign_client_order_id(raw):
+        raise ValueError(
+            f"ایزولاسیون اکانت مشترک کالشی: شناسه سفارش '{raw}' متعلق به پیشوند سرویس طلا (gfp) است و در سرویس نقره مسدود شد."
+        )
+    if not raw:
+        return f"{CLIENT_ORDER_ID_PREFIX}-{fallback_suffix}"
+    low = raw.lower()
+    pref = CLIENT_ORDER_ID_PREFIX.lower()
+    if low == pref or low.startswith(f"{pref}-"):
+        return raw
+    return f"{CLIENT_ORDER_ID_PREFIX}-{raw}"
 
 
 def round_asset_price(value: float) -> float:
