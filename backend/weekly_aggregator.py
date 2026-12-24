@@ -53,6 +53,16 @@ def _fmt_num(val: float, decimals: int = 4) -> str:
     return "0" if s in ("-0", "") else s
 
 
+def _fmt_price(val: float) -> str:
+    """Unconditionally format Silver USD prices/changes to exact PRICE_DECIMALS (2) across all price levels."""
+    if math.isnan(val) or math.isinf(val):
+        return f"{0.0:.{PRICE_DECIMALS}f}"
+    rounded = round(float(val), PRICE_DECIMALS)
+    if abs(rounded) < 1e-12:
+        rounded = 0.0
+    return f"{rounded:.{PRICE_DECIMALS}f}"
+
+
 def _iso_week_key(iso_date: str) -> Tuple[int, int]:
     dt = datetime.date.fromisoformat(iso_date)
     iso_y, iso_w, _ = dt.isocalendar()
@@ -500,19 +510,19 @@ def enrich_rows_with_raw_sum_weekly(
             w_ret = (w_chg / first_open_val) * 100.0
             w_dir = "UP" if w_chg >= 0 else "DOWN"
 
-            w_row[88] = _fmt_num(first_open_val, PRICE_DECIMALS)
-            w_row[89] = _fmt_num(last_close_val, PRICE_DECIMALS)
-            w_row[90] = _fmt_num(w_chg, PRICE_DECIMALS)
+            w_row[88] = _fmt_price(first_open_val)
+            w_row[89] = _fmt_price(last_close_val)
+            w_row[90] = _fmt_price(w_chg)
             w_row[91] = _fmt_num(w_ret, 4)
             w_row[92] = w_dir
             if not w_row[2].strip():
-                w_row[2] = _fmt_num(w_chg, PRICE_DECIMALS)
+                w_row[2] = _fmt_price(w_chg)
         else:
             # Incomplete in-progress week OR future PENDING week:
             # Strictly PENDING, while preserving known Week_Open_Price from first trading day if available!
             w_dir = "PENDING"
             if first_open_val is not None and first_open_val > 0:
-                w_row[88] = _fmt_num(first_open_val, PRICE_DECIMALS)
+                w_row[88] = _fmt_price(first_open_val)
             else:
                 w_row[88] = "PENDING"
             w_row[89] = "PENDING"

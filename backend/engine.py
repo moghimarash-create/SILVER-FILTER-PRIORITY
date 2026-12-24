@@ -1099,7 +1099,7 @@ class DuckDBEngine:
                 bit_pos = lsb.bit_length() - 1
                 total_chg += settled_changes[bit_pos]
                 m_tmp ^= lsb
-            avg_chg = round(total_chg / n_c, 3) if n_c > 0 else 0.0
+            avg_chg = round(total_chg / n_c, PRICE_DECIMALS) if n_c > 0 else 0.0
 
             n365 = u365_c + d365_c
             wr365 = round((u365_c if dom == "UP" else d365_c) / n365 * 100.0, 1) if n365 > 0 else None
@@ -1132,7 +1132,7 @@ class DuckDBEngine:
                     "up_count": up_c,
                     "down_count": dn_c,
                     "avg_price_change": avg_chg,
-                    "directional_avg_usd": round(-avg_chg if dom == "DOWN" else avg_chg, 3),
+                    "directional_avg_usd": round(-avg_chg if dom == "DOWN" else avg_chg, PRICE_DECIMALS),
                     "n_365d": n365,
                     "win_rate_365d": wr365,
                     "n_90d": n90,
@@ -1666,9 +1666,11 @@ class DuckDBEngine:
                 cell.font = header_font
 
             for st_row in kalshi_targets.get("strike_ladder") or []:
+                st_k = float(st_row.get("strike") or 0.0)
+                st_up = float(st_row.get("bracket_upper") or 0.0)
                 ws4.append(
                     [
-                        st_row.get("strike"),
+                        round(st_k, PRICE_DECIMALS),
                         st_row.get("offset_from_p0"),
                         st_row.get("offset_pct"),
                         st_row.get("above_count"),
@@ -1676,7 +1678,7 @@ class DuckDBEngine:
                         st_row.get("fair_yes_cents"),
                         st_row.get("below_count"),
                         st_row.get("fair_no_cents"),
-                        f"[{st_row.get('strike')}, {st_row.get('bracket_upper')})",
+                        f"[{st_k:.{PRICE_DECIMALS}f}, {st_up:.{PRICE_DECIMALS}f})",
                         st_row.get("bracket_count"),
                         st_row.get("fair_bracket_cents"),
                         ", ".join(st_row.get("tags") or []),

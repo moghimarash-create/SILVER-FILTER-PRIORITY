@@ -45,6 +45,7 @@ def _build_94col_xlsx_bytes(
     start_price: float = 41.25,
     settled_days: int = 45,
     pending_days: int = 5,
+    include_weekly_rows: bool = False,
 ) -> bytes:
     """Build an in-memory 94-column (A..CP) Excel workbook at the requested price scale."""
     wb = openpyxl.Workbook()
@@ -132,6 +133,14 @@ def _build_94col_xlsx_bytes(
         ws.append(row)
         generated += 1
         row_num += 1
+        if include_weekly_rows and (cur_date.weekday() == 4 or generated == total_target):
+            w_row = [""] * 94
+            w_row[0] = "WEEKLY"
+            w_row[1] = iso_str
+            w_row[20] = iso_str
+            w_row[21] = "WEEKLY"
+            ws.append(w_row)
+            row_num += 1
         cur_date += datetime.timedelta(days=1)
 
     buf = io.BytesIO()
@@ -708,3 +717,206 @@ def test_shared_kalshi_account_isolation_blocks_gold_orders_and_positions(
     with TestClient(app) as client:
         r_ob = client.get("/api/kalshi/orderbook/KXGOLDD-26DEC2417-T2650")
         assert r_ob.status_code == 400
+
+
+def test_silver_prices_and_fractional_strikes_above_50_usd(tmp_path: Path) -> None:
+    """
+    Verify that Silver prices, $0.25 fractional Kalshi strikes (e.g. 52.25 and 55.75),
+    settlement projections, P0, weekly aggregation, XLSX export, and Live Implied Move
+    preserve unconditional 2-decimal precision (`PRICE_DECIMALS = 2`) at prices >= $50.00
+    (all the way up to $500.00) without ever rounding fractional strikes to integers.
+    """
+    assert validate_silver_price(52.25) == 52.25
+    assert validate_silver_price(55.75) == 55.75
+    assert validate_silver_price(185.75) == 185.75
+    assert validate_silver_price(499.75) == 499.75
+
+    from backend.weekly_aggregator import _fmt_price
+
+    assert _fmt_price(52.0) == "52.00"
+    assert _fmt_price(52.25) == "52.25"
+    assert _fmt_price(55.5) == "55.50"
+    assert _fmt_price(55.75) == "55.75"
+    assert _fmt_price(185.75) == "185.75"
+
+    app = create_app(data_dir=tmp_path / "silver_over_50")
+    with TestClient(app) as client:
+        # 1. Ingest 94-column Silver workbook starting at $52.25/oz (advancing past $55.75/oz) with WEEKLY rows
+        over50_bytes = _build_94col_xlsx_bytes(
+            start_price=52.25,
+            settled_days=120,
+            pending_days=5,
+            include_weekly_rows=True,
+        )
+        r_up = client.post(
+            "/api/datasets/silver/upload",
+            files={
+                "file": (
+                    "silver_over_50_xagusd.xlsx",
+                    over50_bytes,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+        assert r_up.status_code == 200
+        audit = r_up.json()["audit"]
+        first_pending = audit["first_pending_date"]
+        assert first_pending
+        assert audit["weekly_first_pending_date"]
+
+        # Verify weekly aggregated Parquet rows preserve exact 2-decimal strings above $50 (e.g. "52.25")
+        r_wk_q = client.post(
+            "/api/manual/query",
+            json={
+                "profile_id": "silver",
+                "timeframe": "weekly",
+                "target_date": audit["weekly_first_pending_date"],
+                "full_columns": True,
+            },
+        )
+        assert r_wk_q.status_code == 200
+        wk_rows = [r for r in r_wk_q.json()["rows"] if r.get("actual_dir") in ("UP", "DOWN")]
+        assert len(wk_rows) > 0
+        for wk_r in wk_rows:
+            for col_name in ("Open_Price", "Close_Price", "Price_Change"):
+                val_str = wk_r["cells"][col_name]
+                assert "." in val_str and len(val_str.split(".")[1]) == 2
+                if col_name in ("Open_Price", "Close_Price"):
+                    assert float(val_str) >= 50.0
+
+        # 2. Test /api/auto/run at P0 = 52.25, P0 = 55.75, and P0 = 185.75 with $0.25 strike step
+        for test_p0 in (52.25, 55.75, 185.75):
+            r_auto = client.post(
+                "/api/auto/run",
+                json={
+                    "profile_id": "silver",
+                    "timeframe": "daily",
+                    "target_date": first_pending,
+                    "chain_id": "ens_ref3_aligned",
+                    "strike_step": 0.25,
+                    "custom_base_price": test_p0,
+                },
+            )
+            assert r_auto.status_code == 200
+            kt = r_auto.json()["kalshi_targets"]
+            assert kt["base_price"] == test_p0
+            assert kt["strike_step"] == 0.25
+            assert kt["k_center"] == test_p0  # Exact .25 / .75 center, NEVER rounded to integer!
+
+            ladder_strikes = [row["strike"] for row in kt["strike_ladder"]]
+            assert test_p0 in ladder_strikes
+            assert round(test_p0 - 0.25, 2) in ladder_strikes
+            assert round(test_p0 + 0.25, 2) in ladder_strikes
+            # Confirm fractional .25 and .75 strikes exist above $50
+            assert any(abs((s * 100) % 100 - 25) < 1e-6 for s in ladder_strikes)
+            assert any(abs((s * 100) % 100 - 75) < 1e-6 for s in ladder_strikes)
+
+            for row in kt["strike_ladder"]:
+                assert round(row["strike"], PRICE_DECIMALS) == row["strike"]
+                assert round(row["bracket_upper"] - row["strike"], PRICE_DECIMALS) == 0.25
+
+            for lvl_key in ("tp1", "tp2", "tp3"):
+                lvl = kt.get(lvl_key)
+                assert lvl is not None and lvl["price"] is not None
+                assert lvl["price"] > 50.0
+                assert round(lvl["price"], PRICE_DECIMALS) == lvl["price"]
+
+        # 3. Verify XLSX Export Sheet 4 preserves [55.75, 56.00) fractional strikes above $50
+        r_exp = client.post(
+            "/api/export/xlsx",
+            json={
+                "profile_id": "silver",
+                "target_date": first_pending,
+                "custom_base_price": 55.75,
+                "strike_step": 0.25,
+            },
+        )
+        assert r_exp.status_code == 200
+        wb_exp = openpyxl.load_workbook(io.BytesIO(r_exp.content), data_only=True)
+        ws4 = wb_exp["Kalshi_Targets_Strikes"]
+        ws4_values = [cell for row in ws4.iter_rows(values_only=True) for cell in row if cell is not None]
+        assert 55.75 in ws4_values
+        assert "[55.75, 56.00)" in ws4_values
+        assert "[55.50, 55.75)" in ws4_values
+
+    # 4. Kalshi Market Normalization, Live P0 Implied Move & DUAL_ATM_PULLBACK_V1 at $52.25 and $55.75
+    def _mk_over50(strike: float, yes_bid: int, yes_ask: int) -> Dict[str, Any]:
+        tkr_suffix = f"T{strike:.2f}".rstrip("0").rstrip(".")
+        m = KalshiTradingManager._normalize_market_dict(
+            {
+                "ticker": f"KXSILVERD-26DEC2413-{tkr_suffix}",
+                "event_ticker": "KXSILVERD-26DEC2413",
+                "strike_type": "greater",
+                "floor_strike": strike,
+                "yes_bid": yes_bid,
+                "yes_ask": yes_ask,
+                "no_bid": 100 - yes_ask,
+                "no_ask": 100 - yes_bid,
+                "status": "active",
+            },
+            series_ticker="KXSILVERD",
+        )
+        m["is_tradable"] = True
+        return m
+
+    m_5225 = _mk_over50(52.25, 48, 52)
+    m_5575 = _mk_over50(55.75, 49, 53)
+    assert m_5225["floor_strike"] == 52.25
+    assert m_5225["strike_display"] == "> $52.25"
+    assert m_5575["floor_strike"] == 55.75
+    assert m_5575["strike_display"] == "> $55.75"
+
+    ladder_55 = [
+        _mk_over50(55.25, 76, 80),
+        _mk_over50(55.50, 62, 66),
+        m_5575,  # 55.75 -> mid 51c
+        _mk_over50(56.00, 36, 40),
+        _mk_over50(56.25, 18, 22),
+    ]
+    p0_metrics_55 = compute_live_p0_board_metrics(
+        markets=ladder_55,
+        anchor_price_p0=55.75,
+        predicted_dir="UP",
+        fallback_atr_14d=DEFAULT_ATR_14D_USD,
+    )
+    assert p0_metrics_55["volatility_source"] == "KALSHI_LIVE_LADDER"
+    assert p0_metrics_55["anchor_price_p0"] == 55.75
+    assert p0_metrics_55["anchor_strike_val"] == 55.75
+    assert p0_metrics_55["p0_implied_cents"] == 51.0
+    assert 0.15 <= p0_metrics_55["live_implied_move_usd"] <= 5.00
+    assert round(p0_metrics_55["live_implied_move_usd"], PRICE_DECIMALS) == p0_metrics_55["live_implied_move_usd"]
+
+    # Verify DUAL_ATM_PULLBACK_V1 selects exact $52.25 / $52.00 and $55.75 / $55.50 fractional strikes
+    ladder_52 = [
+        _mk_over50(52.00, 61, 65),
+        m_5225,
+        _mk_over50(52.50, 34, 38),
+    ]
+    plan_52 = KalshiTradingManager._select_dual_atm_pullback_pair(
+        markets=ladder_52,
+        predicted_dir="UP",
+        bankroll_usd=1000.0,
+        max_order_usd=50.0,
+        remaining_daily_exposure_usd=200.0,
+        consensus_sizing={"tier": "FULL", "vote_ratio_label": "3/3", "effective_multiplier": 1.0},
+        signal_win_prob=0.88,
+    )
+    assert plan_52["available"] is True
+    assert plan_52["legs"][0]["floor_strike"] == 52.25
+    assert plan_52["legs"][1]["floor_strike"] == 52.00
+
+    plan_55 = KalshiTradingManager._select_dual_atm_pullback_pair(
+        markets=ladder_55,
+        predicted_dir="UP",
+        bankroll_usd=1000.0,
+        max_order_usd=50.0,
+        remaining_daily_exposure_usd=200.0,
+        consensus_sizing={"tier": "FULL", "vote_ratio_label": "3/3", "effective_multiplier": 1.0},
+        signal_win_prob=0.88,
+    )
+    assert plan_55["available"] is True
+    assert plan_55["legs"][0]["floor_strike"] == 55.75
+    assert plan_55["legs"][0]["strike_display"] == "> $55.75"
+    assert plan_55["legs"][1]["floor_strike"] == 55.50
+    assert plan_55["legs"][1]["strike_display"] == "> $55.50"
+

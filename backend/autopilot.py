@@ -173,7 +173,7 @@ def _format_leg2_pullback_status_label(lg: Dict[str, Any]) -> str:
     return "FILLED در پولبک"
 
 
-def _clean_num(val: Any, default: float = 0.0, digits: int = 2) -> float:
+def _clean_num(val: Any, default: float = 0.0, digits: int = PRICE_DECIMALS) -> float:
     try:
         f = float(val)
         if math.isnan(f) or math.isinf(f):
@@ -183,7 +183,7 @@ def _clean_num(val: Any, default: float = 0.0, digits: int = 2) -> float:
         return default
 
 
-def _clean_opt_num(val: Any, digits: int = 2) -> Optional[float]:
+def _clean_opt_num(val: Any, digits: int = PRICE_DECIMALS) -> Optional[float]:
     if val is None:
         return None
     try:
@@ -667,7 +667,7 @@ class AutoPilotScheduler:
             raw_mean = sum(tail_14) / float(len(tail_14))
             if math.isnan(raw_mean) or math.isinf(raw_mean) or raw_mean <= 0.0:
                 return DEFAULT_ATR_14D_USD
-            return round(max(MIN_ATR_14D_USD, min(MAX_ATR_14D_USD, raw_mean)), 2)
+            return round(max(MIN_ATR_14D_USD, min(MAX_ATR_14D_USD, raw_mean)), PRICE_DECIMALS)
         except Exception:
             return DEFAULT_ATR_14D_USD
 
@@ -686,7 +686,7 @@ class AutoPilotScheduler:
     ) -> Optional[Dict[str, Any]]:
         """
         Phase 2 / 2.5 Daily Anchor `$P_0$` + `anchor_ticker` Lock (`/app/data/daily_anchors.json`):
-          - Once `T-1 18:05 ET` passes for `target_date`, captures the gold reference price /
+          - Once `T-1 18:05 ET` passes for `target_date`, captures the Silver reference price /
             50¢ strike crossing (`anchor_price_p0`) AND nearest directional `T`-strike
             (`anchor_ticker`, `anchor_strike_val`, `anchor_initial_ask_cents`) once in
             `/app/data/daily_anchors.json` and reuses that fixed `$P_0$` on all subsequent ticks.
@@ -723,7 +723,7 @@ class AutoPilotScheduler:
             anchors = self._load_anchors()
             existing = anchors.get(clean_date)
             if isinstance(existing, dict):
-                ex_p0 = _clean_opt_num(existing.get("anchor_price_p0"), 2)
+                ex_p0 = _clean_opt_num(existing.get("anchor_price_p0"), PRICE_DECIMALS)
                 if ex_p0 is not None and ex_p0 > 0:
                     need_tkr = not existing.get("anchor_ticker")
                     need_ask = existing.get("anchor_initial_ask_cents") is None and bool(predicted_dir)
@@ -742,12 +742,12 @@ class AutoPilotScheduler:
                             self._save_anchors(anchors)
                     return existing
 
-        spot_est = _clean_opt_num(live_implied_spot, 2)
+        spot_est = _clean_opt_num(live_implied_spot, PRICE_DECIMALS)
         if (spot_est is None or spot_est <= 0) and live_markets:
             tradable = [m for m in live_markets if m.get("is_tradable", True)]
             spot_est = _clean_opt_num(
                 self.kalshi_manager._estimate_implied_spot_from_markets(tradable or live_markets),
-                2,
+                PRICE_DECIMALS,
             )
 
         try:
@@ -799,7 +799,7 @@ class AutoPilotScheduler:
                 markets=live_markets,
                 timeout_sec=3.0,
             )
-            rec_clean = _clean_opt_num(recovered, 2)
+            rec_clean = _clean_opt_num(recovered, PRICE_DECIMALS)
             if rec_clean is not None and rec_clean > 0:
                 chosen_p0 = rec_clean
                 chosen_source = "T1_1800_SESSION_OPEN"
@@ -810,7 +810,7 @@ class AutoPilotScheduler:
         if chosen_p0 is None or chosen_p0 <= 0:
             return None
 
-        p0_rounded = round(float(chosen_p0), 2)
+        p0_rounded = round(float(chosen_p0), PRICE_DECIMALS)
         strike_bind = _extract_anchor_strike_binding(p0_rounded)
         entry: Dict[str, Any] = {
             "target_date": clean_date,

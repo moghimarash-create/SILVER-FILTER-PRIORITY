@@ -56,7 +56,12 @@ export const ResultBadge: React.FC<{ dir: string }> = ({ dir }) => {
   return <span className="text-slate-400 text-xs">—</span>;
 };
 
+import { ASSET_PRICE_DECIMALS } from '../utils/kalshiEngine';
+
 export const formatPrice = (val: number | null | undefined): string => {
   if (val === null || val === undefined || Number.isNaN(val)) return '—';
-  return val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return val.toLocaleString('en-US', {
+    minimumFractionDigits: ASSET_PRICE_DECIMALS,
+    maximumFractionDigits: ASSET_PRICE_DECIMALS,
+  });
 };

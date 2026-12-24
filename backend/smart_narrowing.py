@@ -789,10 +789,10 @@ class _IndexedDataset:
             "days_badge": self.str_by_col[23][daily_pos] if self.timeframe == "weekly" else "",
             "day": self.str_by_col[1][daily_pos],
             "weekday": self.str_by_col[22][daily_pos],
-            "price": price_val,
-            "open_price": open_p,
-            "close_price": close_p,
-            "price_change": chg_p,
+            "price": round(price_val, PRICE_DECIMALS) if price_val is not None else None,
+            "open_price": round(open_p, PRICE_DECIMALS) if open_p is not None else None,
+            "close_price": round(close_p, PRICE_DECIMALS) if close_p is not None else None,
+            "price_change": round(chg_p, PRICE_DECIMALS) if chg_p is not None else None,
             "return_pct": ret_p,
             "actual_dir": self.actual_dirs[daily_pos],
             "prim": [
@@ -1617,14 +1617,14 @@ class SmartNarrowingEngine:
 
         t_date = idx_ds.settled_dates[sb_target]
         if actual_open is not None and not math.isnan(actual_open) and not math.isinf(actual_open) and actual_open > 0:
-            base_price = round(float(actual_open), 2)
+            base_price = round(float(actual_open), PRICE_DECIMALS)
         else:
             cutoff_sb = bisect.bisect_left(idx_ds.settled_dates, t_date)
             base_price = 0.0
             for sb_chk in range(cutoff_sb - 1, -1, -1):
                 cl_chk = idx_ds.settled_closes[sb_chk]
                 if cl_chk is not None and not math.isnan(cl_chk) and not math.isinf(cl_chk) and cl_chk > 0:
-                    base_price = round(round(float(cl_chk), 4), 2)
+                    base_price = round(float(cl_chk), PRICE_DECIMALS)
                     break
         if base_price <= 0:
             return 0, 0
@@ -2132,10 +2132,10 @@ class SmartNarrowingEngine:
                 sum_dn += chg
             m ^= lsb
 
-        avg_up = round(sum_up / cnt_up, 2) if cnt_up > 0 else 0.0
-        avg_dn = round(sum_dn / cnt_dn, 2) if cnt_dn > 0 else 0.0
+        avg_up = round(sum_up / cnt_up, PRICE_DECIMALS) if cnt_up > 0 else 0.0
+        avg_dn = round(sum_dn / cnt_dn, PRICE_DECIMALS) if cnt_dn > 0 else 0.0
         daily_positions = [idx_ds.settled_positions[sb] for sb in reversed(settled_bits)]
-        return cnt_up, cnt_dn, avg_up, avg_dn, round(sum_up + sum_dn, 3), daily_positions
+        return cnt_up, cnt_dn, avg_up, avg_dn, round(sum_up + sum_dn, PRICE_DECIMALS), daily_positions
 
     def _step_match_mask_for_day(
         self,
@@ -2548,7 +2548,7 @@ class SmartNarrowingEngine:
         for sb_chk in range(search_from, -1, -1):
             cl_chk = idx_ds.settled_closes[sb_chk]
             if cl_chk is not None and not math.isnan(cl_chk) and not math.isinf(cl_chk) and cl_chk > 0:
-                latest_settled_close = round(float(cl_chk), 4)
+                latest_settled_close = round(float(cl_chk), PRICE_DECIMALS)
                 latest_settled_date = idx_ds.settled_dates[sb_chk]
                 break
 
@@ -2565,7 +2565,7 @@ class SmartNarrowingEngine:
             try:
                 lsp = float(live_implied_spot)
                 if not math.isnan(lsp) and not math.isinf(lsp) and lsp > 0:
-                    valid_live_spot = round(lsp, 2)
+                    valid_live_spot = round(lsp, PRICE_DECIMALS)
             except (TypeError, ValueError):
                 valid_live_spot = None
 
@@ -2579,17 +2579,17 @@ class SmartNarrowingEngine:
         if idx_ds.timeframe == "weekly":
             # Weekly P0 Rule:
             # Weekly Return_Pct measures Monday Week_Open_Price -> Friday 17:00 ET Close.
-            # For settled weeks AND in-progress PENDING weeks (e.g. 2026-12-18 with Mon Open = 3743.7),
+            # For settled weeks AND in-progress PENDING weeks,
             # P0 MUST default to Week_Open_Price (NEVER mid-week spot!).
             # Only unstarted future PENDING weeks without Week_Open_Price fall back to live spot / latest settled close.
             if has_actual_open:
-                default_base_price = round(float(actual_open), 2)
+                default_base_price = round(float(actual_open), PRICE_DECIMALS)
                 default_base_source = "week_open"
             elif valid_live_spot is not None:
                 default_base_price = valid_live_spot
                 default_base_source = "kalshi_implied_spot"
             elif latest_settled_close is not None and latest_settled_close > 0:
-                default_base_price = round(float(latest_settled_close), 2)
+                default_base_price = round(float(latest_settled_close), PRICE_DECIMALS)
                 default_base_source = "latest_settled_close"
             else:
                 default_base_price = 0.0
@@ -2599,13 +2599,13 @@ class SmartNarrowingEngine:
             # If on an active PENDING daily target and the Excel sheet is 2+ trading days stale,
             # auto-anchor P0 to live Kalshi implied spot so 1-day Return_Pct isn't applied to a 2-day-old close.
             if has_actual_open:
-                default_base_price = round(float(actual_open), 2)
+                default_base_price = round(float(actual_open), PRICE_DECIMALS)
                 default_base_source = "actual_open"
             elif actual_dir == "PENDING" and stale_trading_days_gap >= 2 and valid_live_spot is not None:
                 default_base_price = valid_live_spot
                 default_base_source = "kalshi_implied_spot"
             elif latest_settled_close is not None and latest_settled_close > 0:
-                default_base_price = round(float(latest_settled_close), 2)
+                default_base_price = round(float(latest_settled_close), PRICE_DECIMALS)
                 default_base_source = "latest_settled_close"
             else:
                 default_base_price = 0.0
@@ -2617,7 +2617,7 @@ class SmartNarrowingEngine:
                 cbp = float(custom_base_price)
                 if not math.isnan(cbp) and not math.isinf(cbp) and cbp > 0:
                     use_override = True
-                    base_price = round(cbp, 2)
+                    base_price = round(cbp, PRICE_DECIMALS)
             except (TypeError, ValueError):
                 use_override = False
 
@@ -2936,9 +2936,9 @@ class SmartNarrowingEngine:
                     {
                         "date": idx_ds.settled_dates[sb],
                         "actual_dir": "UP" if ((idx_ds.up_mask >> sb) & 1) else "DOWN",
-                        "open_price": round(float(idx_ds.settled_opens[sb] or 0.0), 2),
-                        "close_price": round(float(idx_ds.settled_closes[sb] or 0.0), 2),
-                        "price_change": round(chg_v, 2),
+                        "open_price": round(float(idx_ds.settled_opens[sb] or 0.0), price_dec),
+                        "close_price": round(float(idx_ds.settled_closes[sb] or 0.0), price_dec),
+                        "price_change": round(chg_v, price_dec),
                         "return_pct": round(ret_v, 4),
                         "projected_close_pct": p_cl_pct,
                         "projected_close_dollar": p_cl_usd,
@@ -2956,10 +2956,10 @@ class SmartNarrowingEngine:
             "max_twin_date": max_twin_date,
             "predicted_dir": eff_dir,
             "actual_dir": actual_dir,
-            "actual_open_price": round(float(actual_open), 2) if (actual_open is not None and actual_open > 0) else None,
-            "actual_close_price": round(float(actual_close), 2) if (actual_close is not None and actual_close > 0) else None,
+            "actual_open_price": round(float(actual_open), price_dec) if (actual_open is not None and actual_open > 0) else None,
+            "actual_close_price": round(float(actual_close), price_dec) if (actual_close is not None and actual_close > 0) else None,
             "latest_settled_date": latest_settled_date,
-            "latest_settled_close": round(float(latest_settled_close), 2) if latest_settled_close else None,
+            "latest_settled_close": round(float(latest_settled_close), price_dec) if latest_settled_close else None,
             "default_base_price": default_base_price,
             "default_base_price_source": default_base_source,
             "base_price": base_price,

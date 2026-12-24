@@ -8,6 +8,14 @@ import {
   KalshiTwinPoint,
 } from '../types';
 
+/**
+ * Central unconditional Silver (`XAGUSD`) decimal precision (`PRICE_DECIMALS = 2`).
+ * Applied identically across ALL price levels ($0.50 .. $500.00+, including >= $50.00)
+ * with ZERO price-level thresholds so $0.25 fractional Kalshi strikes (e.g. $52.25, $55.75)
+ * are never rounded to integers.
+ */
+export const ASSET_PRICE_DECIMALS = 2;
+
 function roundTo(val: number, decimals: number): number {
   const factor = Math.pow(10, decimals);
   return Math.round((val + Number.EPSILON) * factor) / factor;
@@ -60,7 +68,7 @@ export function recomputeKalshiEmpiricalView(
     opts.customBasePrice > 0;
 
   const basePrice = hasValidOverride
-    ? roundTo(Number(opts.customBasePrice), 2)
+    ? roundTo(Number(opts.customBasePrice), ASSET_PRICE_DECIMALS)
     : kalshi.default_base_price;
   const basePriceSource: KalshiBasePriceSource = hasValidOverride
     ? 'user_override'
@@ -69,7 +77,7 @@ export function recomputeKalshiEmpiricalView(
   const cleanMode: KalshiScalingMode = opts.scalingMode === 'dollar' ? 'dollar' : 'pct';
   const cleanStep =
     Number.isFinite(opts.strikeStep) && opts.strikeStep > 0
-      ? Math.max(0.01, roundTo(opts.strikeStep, 2))
+      ? Math.max(0.01, roundTo(opts.strikeStep, ASSET_PRICE_DECIMALS))
       : 0.25;
 
   // Fast path: if parameters match backend's precomputed payload and no custom strike is requested
@@ -106,7 +114,7 @@ export function recomputeKalshiEmpiricalView(
     };
   }
 
-  const priceDec = 2;
+  const priceDec = ASSET_PRICE_DECIMALS;
   const effDir = kalshi.predicted_dir;
   const isSettled =
     (kalshi.actual_dir === 'UP' || kalshi.actual_dir === 'DOWN') &&
@@ -195,9 +203,9 @@ export function recomputeKalshiEmpiricalView(
       pct: tPct,
       ref_date: bestRef.date,
       ref_return_pct: roundTo(bestRef.return_pct, 3),
-      ref_price_change: roundTo(bestRef.price_change, 2),
-      ref_open_price: roundTo(bestRef.open_price, 2),
-      ref_close_price: roundTo(bestRef.close_price, 2),
+      ref_price_change: roundTo(bestRef.price_change, priceDec),
+      ref_open_price: roundTo(bestRef.open_price, priceDec),
+      ref_close_price: roundTo(bestRef.close_price, priceDec),
       hit: hitVal,
     };
   };
@@ -229,11 +237,11 @@ export function recomputeKalshiEmpiricalView(
     };
   }
 
-  const kCenter = basePrice > 0 ? roundTo(Math.floor(basePrice / cleanStep + 0.5) * cleanStep, 2) : 0;
+  const kCenter = basePrice > 0 ? roundTo(Math.floor(basePrice / cleanStep + 0.5) * cleanStep, priceDec) : 0;
 
   const evalStrike = (kRaw: number): KalshiStrikeRow => {
-    const kVal = roundTo(kRaw, 2);
-    const kUpper = roundTo(kVal + cleanStep, 2);
+    const kVal = roundTo(kRaw, priceDec);
+    const kUpper = roundTo(kVal + cleanStep, priceDec);
     const offUsd = basePrice > 0 ? roundTo(kVal - basePrice, priceDec) : 0;
     const offPct = basePrice > 0 ? roundTo(((kVal - basePrice) / basePrice) * 100.0, 2) : 0;
     const nTot = allProjCloses.length;

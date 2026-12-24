@@ -793,7 +793,7 @@ def evaluate_strike_on_twins(
         return 0, 0, 0.0, 0.0
 
     st = (strike_type or "greater").strip().lower()
-    rounded = [round(float(c), 2) for c in projected_closes]
+    rounded = [round(float(c), PRICE_DECIMALS) for c in projected_closes]
 
     yes_wins = 0
     if st == "greater" and floor_strike is not None:
@@ -990,7 +990,7 @@ def compute_live_p0_board_metrics(
     ref_p0: Optional[float] = None
     if anchor_price_p0 is not None:
         try:
-            p0_clean = round(float(anchor_price_p0), 2)
+            p0_clean = round(float(anchor_price_p0), PRICE_DECIMALS)
             if p0_clean > 0 and not math.isnan(p0_clean) and not math.isinf(p0_clean):
                 ref_p0 = p0_clean
         except (TypeError, ValueError):
@@ -1003,11 +1003,14 @@ def compute_live_p0_board_metrics(
             y_hi = float(hi_pt["yes_above_mid_cents"])
             if y_lo >= 50.0 >= y_hi and y_lo > y_hi:
                 frac_50 = (y_lo - 50.0) / (y_lo - y_hi)
-                ref_p0 = round(lo_pt["strike_val"] + frac_50 * (hi_pt["strike_val"] - lo_pt["strike_val"]), 2)
+                ref_p0 = round(
+                    lo_pt["strike_val"] + frac_50 * (hi_pt["strike_val"] - lo_pt["strike_val"]),
+                    PRICE_DECIMALS,
+                )
                 break
         if ref_p0 is None:
             closest_50 = min(liquid_pts, key=lambda p: abs(float(p["yes_above_mid_cents"]) - 50.0))
-            ref_p0 = round(float(closest_50["strike_val"]), 2)
+            ref_p0 = round(float(closest_50["strike_val"]), PRICE_DECIMALS)
 
     # Rule 1.2: Nearest directional T-strike to `anchor_price_p0` (`anchor_ticker`, `anchor_strike_val`, `anchor_dir_ask_cents`)
     anchor_item: Optional[Dict[str, Any]] = None
@@ -1051,7 +1054,7 @@ def compute_live_p0_board_metrics(
                     break
         p0_implied_cents = round(max(1.0, min(99.0, raw_p0_c)), 2)
 
-    # Rule 1.4: Live Ladder Implied Move (`|K_25 - K_75| * 1.15` clamped `[15.0, 130.0]`) vs Tier-3 Parquet ATR Fallback
+    # Rule 1.4: Live Ladder Implied Move (`|K_25 - K_75| * 1.15` clamped `[MIN_LIVE_IMPLIED_MOVE_USD, MAX_LIVE_IMPLIED_MOVE_USD]`)
     k_75: Optional[float] = None
     k_25: Optional[float] = None
     if len(liquid_pts) < 2:
@@ -1104,13 +1107,13 @@ def compute_live_p0_board_metrics(
             raw_move = abs(k_25 - k_75) * 1.15
             live_implied_move_usd = round(
                 max(MIN_LIVE_IMPLIED_MOVE_USD, min(MAX_LIVE_IMPLIED_MOVE_USD, raw_move)),
-                2,
+                PRICE_DECIMALS,
             )
         else:
-            # Degenerate flat ladder (all strikes identical mid): clamp fallback ATR inside [15.0, 130.0]
+            # Degenerate flat ladder (all strikes identical mid): clamp fallback ATR inside Silver bounds
             live_implied_move_usd = round(
                 max(MIN_LIVE_IMPLIED_MOVE_USD, min(MAX_LIVE_IMPLIED_MOVE_USD, safe_fallback_atr)),
-                2,
+                PRICE_DECIMALS,
             )
 
     return {
@@ -1120,8 +1123,8 @@ def compute_live_p0_board_metrics(
         "anchor_price_p0": ref_p0,
         "p0_implied_cents": p0_implied_cents,
         "live_implied_move_usd": live_implied_move_usd,
-        "k_75": round(k_75, 2) if k_75 is not None else None,
-        "k_25": round(k_25, 2) if k_25 is not None else None,
+        "k_75": round(k_75, PRICE_DECIMALS) if k_75 is not None else None,
+        "k_25": round(k_25, PRICE_DECIMALS) if k_25 is not None else None,
         "anchor_ticker": anchor_item["ticker"] if (anchor_item and anchor_item.get("ticker")) else (clean_existing_tkr or None),
         "anchor_strike_val": anchor_item["strike_val"] if anchor_item else None,
         "anchor_dir_ask_cents": anchor_item["dir_ask_cents"] if anchor_item else None,
@@ -1711,13 +1714,13 @@ class KalshiTradingManager:
             if p_lo >= 50.0 >= p_hi and p_lo > p_hi:
                 frac = (p_lo - 50.0) / (p_lo - p_hi)
                 est = k_lo + frac * (k_hi - k_lo)
-                return round(est, 2)
+                return round(est, PRICE_DECIMALS)
 
         # Fallback: strike whose midpoint is closest to 50¢ (provided 5¢ < mid < 95¢)
         interior = [pt for pt in pts if 5.0 <= pt[1] <= 95.0]
         if interior:
             best = min(interior, key=lambda pt: abs(pt[1] - 50.0))
-            return round(best[0], 2)
+            return round(best[0], PRICE_DECIMALS)
         return None
 
     def fetch_event_session_open_implied_spot(
@@ -2490,13 +2493,13 @@ class KalshiTradingManager:
                 sizing_multiplier=eff_mult,
             )
 
-            # Proximity tags to P0 / TP1 / TP2 / TP3 scaled to Silver strike step ($0.25 daily, $1.00 weekly)
+            # Proximity tags to P0 / TP1 / TP2 / TP3 scaled strictly to Silver strike step ($0.25 daily, $1.00 weekly)
+            # with zero price-level inflation above $50..$500.
             k_val = float(m["sort_strike"] or 0.0)
             tags: List[str] = []
-            tol_tag = (
-                round(WEEKLY_STRIKE_STEP_USD * 0.60, 4)
-                if tf == "weekly"
-                else max(round(STRIKE_STEP_USD * 0.60, 4), round(base_price * 0.004, 4))
+            tol_tag = round(
+                (WEEKLY_STRIKE_STEP_USD if tf == "weekly" else STRIKE_STEP_USD) * 0.55,
+                4,
             )
             if base_price > 0 and abs(k_val - base_price) <= tol_tag:
                 tags.append("P0")
