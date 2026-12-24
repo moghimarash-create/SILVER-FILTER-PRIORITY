@@ -1,0 +1,306 @@
+[
+  {
+    "id": "silver-prio-1",
+    "priority": 1,
+    "name": "اولویت ۱ · قفل نزولی ۱۰۰٪ هوا-خاک و ۲ سیاره برگشتی",
+    "description": "ELE-PRIM-2 = 5 AIR + ELE-PRIM-4 = 9 EARTH + Retro_Count = 2 (100% DOWN · 16/16)",
+    "enabled": true,
+    "expected_dir": "DOWN",
+    "filters": [
+      {
+        "col_key": "ELE-PRIM-2",
+        "mode": "categorical",
+        "values": [
+          "5 AIR"
+        ],
+        "negate": false,
+        "enabled": true
+      },
+      {
+        "col_key": "ELE-PRIM-4",
+        "mode": "categorical",
+        "values": [
+          "9 EARTH"
+        ],
+        "negate": false,
+        "enabled": true
+      },
+      {
+        "col_key": "Retro_Count",
+        "mode": "categorical",
+        "values": [
+          "2"
+        ],
+        "negate": false,
+        "enabled": true
+      }
+    ],
+    "created_at": "2026-12-17T05:30:00+00:00"
+  },
+  {
+    "id": "silver-prio-2",
+    "priority": 2,
+    "name": "اولویت ۲ · جهش صعودی ۹۳.۸٪ آتش اولیه ۶ و زوایای سخت",
+    "description": "ELE-PRIM-1 = 6 FIRE + Hard_Soft_Regime = HARD_DOMINANT + Venus_Pol = - (93.75% UP)",
+    "enabled": true,
+    "expected_dir": "UP",
+    "filters": [
+      {
+        "col_key": "ELE-PRIM-1",
+        "mode": "categorical",
+        "values": [
+          "6 FIRE"
+        ],
+        "negate": false,
+        "enabled": true
+      },
+      {
+        "col_key": "Hard_Soft_Regime",
+        "mode": "categorical",
+        "values": [
+          "HARD_DOMINANT"
+        ],
+        "negate": false,
+        "enabled": true
+      },
+      {
+        "col_key": "Venus_Pol",
+        "mode": "categorical",
+        "values": [
+          "-"
+        ],
+        "negate": false,
+        "enabled": true
+      }
+    ],
+    "created_at": "2026-12-17T05:30:00+00:00"
+  },
+  {
+    "id": "silver-prio-3",
+    "priority": 3,
+    "name": "اولویت ۳ · صعودی ۹۲.۶٪ خاک نهایی ۲ و کانال C منفی متعادل",
+    "description": "ELE-FINAL-4 = 2 EARTH + Channel_C_Sign = - + Hard_Soft_Regime = BALANCED (92.59% UP · N=27)",
+    "enabled": true,
+    "expected_dir": "UP",
+    "filters": [
+      {
+        "col_key": "ELE-FINAL-4",
+        "mode": "categorical",
+        "values": [
+          "2 EARTH"
+        ],
+        "negate": false,
+        "enabled": true
+      },
+      {
+        "col_key": "Channel_C_Sign",
+        "mode": "categorical",
+        "values": [
+          "-"
+        ],
+        "negate": false,
+        "enabled": true
+      },
+      {
+        "col_key": "Hard_Soft_Regime",
+        "mode": "categorical",
+        "values": [
+          "BALANCED"
+        ],
+        "negate": false,
+        "enabled": true
+      }
+    ],
+    "created_at": "2026-12-17T05:30:00+00:00"
+  },
+  {
+    "id": "silver-prio-4",
+    "priority": 4,
+    "name": "اولویت ۴ · صعودی ۹۳.۸٪ سه‌شنبه متعادل با ۳ برگشتی",
+    "description": "Weekday = TUE + Fast5_Polarity = BALANCED + Retro_Count = 3 (93.75% UP)",
+    "enabled": true,
+    "expected_dir": "UP",
+    "filters": [
+      {
+        "col_key": "Weekday",
+        "mode": "categorical",
+        "values": [
+          "TUE"
+        ],
+        "negate": false,
+        "enabled": true
+      },
+      {
+        "col_key": "Fast5_Polarity",
+        "mode": "categorical",
+        "values": [
+          "BALANCED"
+        ],
+        "negate": false,
+        "enabled": true
+      },
+      {
+        "col_key": "Retro_Count",
+        "mode": "categorical",
+        "values": [
+          "3"
+        ],
+        "negate": false,
+        "enabled": true
+      }
+    ],
+    "created_at": "2026-12-17T05:30:00+00:00"
+  },
+  {
+    "id": "silver-prio-5",
+    "priority": 5,
+    "name": "اولویت ۵ · صعودی ۹۳.۸٪ حاکم خاکی و قدرت نجومی EXTREME",
+    "description": "ELE-PRIM-4 = 5 EARTH + Ruler_Elem = Earth + Astro_Power_Tier = EXTREME (93.75% UP)",
+    "enabled": true,
+    "expected_dir": "UP",
+    "filters": [
+      {
+        "col_key": "ELE-PRIM-4",
+        "mode": "categorical",
+        "values": [
+          "5 EARTH"
+        ],
+        "negate": false,
+        "enabled": true
+      },
+      {
+        "col_key": "Ruler_Elem",
+        "mode": "categorical",
+        "values": [
+          "Earth"
+        ],
+        "negate": false,
+        "enabled": true
+      },
+      {
+        "col_key": "Astro_Power_Tier",
+        "mode": "categorical",
+        "values": [
+          "EXTREME"
+        ],
+        "negate": false,
+        "enabled": true
+      }
+    ],
+    "created_at": "2026-12-17T05:30:00+00:00"
+  },
+  {
+    "id": "silver-prio-6",
+    "priority": 6,
+    "name": "اولویت ۶ · صعودی ۹۰.۰٪ پنج‌شنبه خاک ۳ و آتش دوم",
+    "description": "Weekday = THU + ELE-FINAL-4 = 3 EARTH + Dom_Elem_2 = Fire (90.0% UP · N=20)",
+    "enabled": true,
+    "expected_dir": "UP",
+    "filters": [
+      {
+        "col_key": "Weekday",
+        "mode": "categorical",
+        "values": [
+          "THU"
+        ],
+        "negate": false,
+        "enabled": true
+      },
+      {
+        "col_key": "ELE-FINAL-4",
+        "mode": "categorical",
+        "values": [
+          "3 EARTH"
+        ],
+        "negate": false,
+        "enabled": true
+      },
+      {
+        "col_key": "Dom_Elem_2",
+        "mode": "categorical",
+        "values": [
+          "Fire"
+        ],
+        "negate": false,
+        "enabled": true
+      }
+    ],
+    "created_at": "2026-12-17T05:30:00+00:00"
+  },
+  {
+    "id": "silver-prio-7",
+    "priority": 7,
+    "name": "اولویت ۷ · نزولی ۹۰.۰٪ هم‌عنصر ۴ با ۵ سیاره سریع هوایی",
+    "description": "Same_Count = 4 + Hard_Soft_Regime = BALANCED + Fast5_Dom_Elem = Air (90.0% DOWN · N=20)",
+    "enabled": true,
+    "expected_dir": "DOWN",
+    "filters": [
+      {
+        "col_key": "Same_Count",
+        "mode": "categorical",
+        "values": [
+          "4"
+        ],
+        "negate": false,
+        "enabled": true
+      },
+      {
+        "col_key": "Hard_Soft_Regime",
+        "mode": "categorical",
+        "values": [
+          "BALANCED"
+        ],
+        "negate": false,
+        "enabled": true
+      },
+      {
+        "col_key": "Fast5_Dom_Elem",
+        "mode": "categorical",
+        "values": [
+          "Air"
+        ],
+        "negate": false,
+        "enabled": true
+      }
+    ],
+    "created_at": "2026-12-17T05:30:00+00:00"
+  },
+  {
+    "id": "silver-prio-8",
+    "priority": 8,
+    "name": "اولویت ۸ · نزولی ۸۹.۵٪ خلأ آب و آتش با خاک اولیه ۹",
+    "description": "ELE-P-3 = 0 WATER + ELE-FINAL-1 = 0 FIRE + ELE-PRIM-4 = 9 EARTH (89.47% DOWN · N=19)",
+    "enabled": true,
+    "expected_dir": "DOWN",
+    "filters": [
+      {
+        "col_key": "ELE-P-3",
+        "mode": "categorical",
+        "values": [
+          "0 WATER"
+        ],
+        "negate": false,
+        "enabled": true
+      },
+      {
+        "col_key": "ELE-FINAL-1",
+        "mode": "categorical",
+        "values": [
+          "0 FIRE"
+        ],
+        "negate": false,
+        "enabled": true
+      },
+      {
+        "col_key": "ELE-PRIM-4",
+        "mode": "categorical",
+        "values": [
+          "9 EARTH"
+        ],
+        "negate": false,
+        "enabled": true
+      }
+    ],
+    "created_at": "2026-12-17T05:30:00+00:00"
+  }
+]
