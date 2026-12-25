@@ -1539,4 +1539,535 @@ def test_autopilot_1130_cancel_and_client_order_id_strictly_isolated_from_gold(
     assert silver_leg2["committed_cost_usd"] == 0.0
 
 
+def test_silver_daily_si_price_sync_dec24_holiday_dec25_and_astro_preservation(tmp_path: Path) -> None:
+    """
+    Verify:
+      1) Exact ASTRO-DATA-PIPELINE SI=F 17:00 America/New_York candle math:
+         Open_Price = prev trading day Close_Price, Close_Price = 17:00 NY / early-close session close,
+         Price_Change == DAILY PRIC (4-decimal trimmed), Return_Pct (3-decimal trimmed), Actual_Dir.
+      2) 100% bit-for-bit preservation of all 87 non-price columns (astro, decans, 4-digit leading-zero
+         GEO-FIG like '0100', and 74/70/144 Channel_B/C/D_Score) with auto_sync_sheets == False.
+      3) Full no-candle market holiday handling after 17:05 ET (e.g. 2026-12-25 Christmas Day):
+         before 17:05 ET Dec 25 remains PENDING; after 17:05 ET Dec 25 (zero bars) is pruned from
+         daily rows, updating the week into a settled 4D WEEKLY row with exact DAILY PRIC sum.
+      4) Background scheduler slots (17:05 / 17:20 / 18:00 ET) and POST /api/prices/sync endpoint.
+    """
+    from zoneinfo import ZoneInfo
+    import pyarrow.parquet as pq
 
+    ny_tz = ZoneInfo("America/New_York")
+
+    # Build explicit Christmas week workbook (2026-12-21 .. 2026-12-25 + WEEKLY + 2026-12-28 PENDING)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "SILVER_TAB3_MERGED"
+    ws.append([c.name for c in COLUMNS_94])
+
+    def _make_astro_row(
+        day_name: str,
+        iso_date: str,
+        day_short: str,
+        geo_fig: str,
+        ch_b: str,
+        ch_c: str,
+        ch_d: str,
+        *,
+        open_p: str = "",
+        close_p: str = "",
+        chg_p: str = "",
+        ret_pct: str = "",
+        act_dir: str = "PENDING",
+    ) -> List[str]:
+        r = [""] * 94
+        r[0] = day_name
+        r[1] = iso_date
+        r[2] = chg_p if act_dir in ("UP", "DOWN") else ""
+        r[4], r[5], r[6], r[7] = "3", "1", "2", "1"
+        r[9], r[10], r[11], r[12] = "3 FIRE", "4 AIR", "2 WATER", "3 EARTH"
+        r[14], r[15], r[16], r[17] = "4 FIRE", "3 AIR", "2 WATER", "5 EARTH"
+        r[18] = geo_fig  # Must preserve leading zero '0100'!
+        r[19] = "101"
+        r[20] = iso_date
+        r[21] = day_short
+        r[22] = "YES"
+        r[23] = "Jupiter"
+        r[24] = "Venus"
+        r[25] = "AIR"
+        r[26] = "POS"
+        r[27] = "1"
+        for idx in range(28, 87):
+            spec = COLUMNS_94[idx]
+            r[idx] = "14.25" if spec.has_numeric else " HARMONIC_74_70_144 ".strip()
+        col_idx_by_name = {c.name: i for i, c in enumerate(COLUMNS_94)}
+        r[col_idx_by_name["Channel_B_Score"]] = ch_b
+        r[col_idx_by_name["Channel_C_Score"]] = ch_c
+        if "Channel_D_Score" in col_idx_by_name:
+            r[col_idx_by_name["Channel_D_Score"]] = ch_d
+        r[87] = "94.125"
+        r[88] = open_p
+        r[89] = close_p
+        r[90] = chg_p
+        r[91] = ret_pct
+        r[92] = act_dir
+        r[93] = act_dir if act_dir in ("UP", "DOWN") else "N/A"
+        return r
+
+    # Settled Mon..Wed (2026-12-21..2026-12-23) matching live Silver prices
+    ws.append(
+        _make_astro_row(
+            "MONDAY", "2026-12-21", "Mon", "0101", "74.12", "70.34", "144.46",
+            open_p="41.10", close_p="41.50", chg_p="0.4", ret_pct="0.973", act_dir="UP",
+        )
+    )
+    ws.append(
+        _make_astro_row(
+            "TUESDAY", "2026-12-22", "Tue", "0011", "74.55", "70.11", "144.66",
+            open_p="41.50", close_p="41.76", chg_p="0.26", ret_pct="0.627", act_dir="UP",
+        )
+    )
+    ws.append(
+        _make_astro_row(
+            "WEDNESDAY", "2026-12-23", "Wed", "0110", "74.88", "70.22", "145.10",
+            open_p="41.76", close_p="42.29", chg_p="0.53", ret_pct="1.269", act_dir="UP",
+        )
+    )
+    # PENDING Thu 2026-12-24 (Christmas Eve early close) & Fri 2026-12-25 (Christmas full holiday)
+    ws.append(
+        _make_astro_row(
+            "THURSDAY", "2026-12-24", "Thu", "0100", "74.74", "70.70", "144.144",
+            act_dir="PENDING",
+        )
+    )
+    ws.append(
+        _make_astro_row(
+            "FRIDAY", "2026-12-25", "Fri", "0001", "74.01", "70.02", "144.03",
+            act_dir="PENDING",
+        )
+    )
+    # WEEKLY summary row for week ending 2026-12-25 (initially PENDING -> empty DAILY PRIC)
+    wk_row = [""] * 94
+    wk_row[0] = "WEEKLY"
+    wk_row[1] = "2026-12-25"
+    wk_row[2] = ""
+    wk_row[18] = "0111"
+    ws.append(wk_row)
+    # Future Monday 2026-12-28 PENDING
+    ws.append(
+        _make_astro_row(
+            "MONDAY", "2026-12-28", "Mon", "0100", "74.99", "70.99", "144.99",
+            act_dir="PENDING",
+        )
+    )
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    xlsx_bytes = buf.getvalue()
+
+    app = create_app(data_dir=tmp_path / "si_price_sync_test")
+    # Inject deterministic Yahoo SI=F 17:00 NY session candles (Dec 24 early close = 42.753, NO bar on Dec 25!)
+    mock_candles = {
+        "2026-12-21": {"date": "2026-12-21", "session_open": 41.10, "close": 41.50, "high": 41.65, "low": 41.00, "bar_count": 23, "source": "yahoo_1h_1700_ny"},
+        "2026-12-22": {"date": "2026-12-22", "session_open": 41.50, "close": 41.76, "high": 41.90, "low": 41.40, "bar_count": 23, "source": "yahoo_1h_1700_ny"},
+        "2026-12-23": {"date": "2026-12-23", "session_open": 41.76, "close": 42.29, "high": 42.40, "low": 41.70, "bar_count": 23, "source": "yahoo_1h_1700_ny"},
+        "2026-12-24": {"date": "2026-12-24", "session_open": 42.29, "close": 42.753, "high": 42.85, "low": 42.20, "bar_count": 11, "source": "yahoo_1h_1700_ny"},
+    }
+    current_clock = {"dt": datetime.datetime(2026, 12, 25, 14, 30, 0, tzinfo=ny_tz).astimezone(datetime.timezone.utc)}
+    app.state.price_updater._candle_fetcher = lambda s_d, e_d, n_u: ("mock_yahoo_1700_ny", mock_candles)
+    orig_sync_prices = app.state.price_updater.sync_prices
+
+    def _clocked_sync(*, profile_id=None, now_utc=None, trigger="MANUAL_API"):
+        return orig_sync_prices(
+            profile_id=profile_id,
+            now_utc=now_utc or current_clock["dt"],
+            trigger=trigger,
+        )
+
+    app.state.price_updater.sync_prices = _clocked_sync
+
+    with TestClient(app) as client:
+        r_up = client.post(
+            "/api/datasets/silver/upload",
+            files={
+                "file": (
+                    "silver_xmas_2026.xlsx",
+                    xlsx_bytes,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+        assert r_up.status_code == 200
+        assert app.state.autopilot.get_config()["auto_sync_sheets"] is False
+
+        pq_path = app.state.storage.parquet_path("silver")
+        before_tbl = pq.read_table(pq_path).to_pydict()
+        dec24_idx_before = before_tbl["norm_date"].index("2026-12-24")
+        non_price_indices = [i for i in range(94) if i not in {2, 88, 89, 90, 91, 92, 93}]
+        before_non_price_dec24 = {
+            COLUMNS_94[i].name: before_tbl[COLUMNS_94[i].str_col][dec24_idx_before]
+            for i in non_price_indices
+        }
+        assert before_non_price_dec24["GEO-FIG"] == "0100"
+        assert before_non_price_dec24["Channel_B_Score"] == "74.74"
+        assert before_non_price_dec24["Channel_C_Score"] == "70.70"
+
+        # Step A: At 2026-12-25 14:30 EST (before 17:05 EST on Dec 25), settled_cutoff is 2026-12-24
+        r_sync = client.post("/api/prices/sync")
+        assert r_sync.status_code == 200
+        sync_json = r_sync.json()
+        assert sync_json["ok"] is True
+        assert sync_json["updated"] is True
+        assert sync_json["settled_cutoff"] == "2026-12-24"
+        assert sync_json["newly_settled_dates"] == ["2026-12-24"]
+        assert sync_json["pruned_holiday_dates"] == []
+
+        after_a = pq.read_table(pq_path).to_pydict()
+        dec24_idx_after = after_a["norm_date"].index("2026-12-24")
+        assert after_a[COLUMNS_94[88].str_col][dec24_idx_after] == "42.29"    # Open_Price == Dec 23 Close_Price
+        assert after_a[COLUMNS_94[89].str_col][dec24_idx_after] == "42.753"   # Close_Price == 13:45 EST early close
+        assert after_a[COLUMNS_94[90].str_col][dec24_idx_after] == "0.463"    # Price_Change
+        assert after_a[COLUMNS_94[2].str_col][dec24_idx_after] == "0.463"     # DAILY PRIC
+        assert after_a[COLUMNS_94[91].str_col][dec24_idx_after] == "1.095"    # Return_Pct (3 decimals)
+        assert after_a[COLUMNS_94[92].str_col][dec24_idx_after] == "UP"       # Actual_Dir
+        assert after_a[COLUMNS_94[93].str_col][dec24_idx_after] == "N/A"      # Twin_Result untouched
+
+        # Zero mutation across ALL 87 non-price astro / decan / 4-digit GEO-FIG / 74-70-144 columns!
+        after_non_price_dec24 = {
+            COLUMNS_94[i].name: after_a[COLUMNS_94[i].str_col][dec24_idx_after]
+            for i in non_price_indices
+        }
+        assert after_non_price_dec24 == before_non_price_dec24
+        # Dec 25 is still PENDING before 17:05 EST
+        assert "2026-12-25" in [
+            after_a["norm_date"][i]
+            for i in range(len(after_a["norm_date"]))
+            if after_a["is_daily"][i]
+        ]
+
+        # Step B: Advance clock past 17:05 EST on Christmas Day (2026-12-25 17:06 EST) -> automatic scheduled slot!
+        dt_1706_et = datetime.datetime(2026, 12, 25, 17, 6, 0, tzinfo=ny_tz).astimezone(datetime.timezone.utc)
+        current_clock["dt"] = dt_1706_et
+        cyc = app.state.autopilot.run_once_sync(now_utc=dt_1706_et, trigger_source="SCHEDULER")
+        assert cyc["price_sync"] is not None
+        assert cyc["price_sync"]["updated"] is True
+        assert cyc["price_sync"]["trigger"] == "SCHEDULED_1705_ET"
+        assert cyc["price_sync"]["pruned_holiday_dates"] == ["2026-12-25"]
+
+        after_b = pq.read_table(pq_path).to_pydict()
+        daily_dates_b = [
+            after_b["norm_date"][i]
+            for i in range(len(after_b["norm_date"]))
+            if after_b["is_daily"][i]
+        ]
+        # Full market holiday 2026-12-25 (zero trading candle) pruned from daily rows; future 2026-12-28 kept!
+        assert "2026-12-25" not in daily_dates_b
+        assert "2026-12-24" in daily_dates_b
+        assert "2026-12-28" in daily_dates_b
+
+        # WEEKLY rows: index 0 is Christmas week (4D DAILY PRIC sum: 0.4 + 0.26 + 0.53 + 0.463 = 1.653),
+        # index 1 is trailing pending week starting 2026-12-28
+        wk_indices = [i for i in range(len(after_b["norm_date"])) if not after_b["is_daily"][i]]
+        assert len(wk_indices) == 2
+        assert after_b[COLUMNS_94[2].str_col][wk_indices[0]] == "1.653"
+
+        r_audit = client.get("/api/audit?profile_id=silver")
+        assert r_audit.status_code == 200
+        aud_b = r_audit.json()["audit"]
+        assert aud_b["last_settled_date"] == "2026-12-24"
+        assert aud_b["weekly_settled_rows"] == 1
+        assert aud_b["weekly_dates"][0]["trading_days_count"] == 4
+        assert aud_b["weekly_dates"][0]["actual_dir"] == "UP"
+
+        r_st = client.get("/api/prices/status")
+        assert r_st.status_code == 200
+        assert r_st.json()["price_sync"]["last_settled_date"] == "2026-12-24"
+
+
+def test_weekly_100_vs_daily_50_autopilot_budgets_and_risk_caps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Verify Part 2 requirements:
+      - weekly_enabled == True by default
+      - Daily (KXSILVERD) base budget == $50.00 (3/3 -> $50.00, 2/3 -> $25.00)
+      - Weekly (KXSILVERW) base budget == $100.00 (3/3 -> $100.00, 2/3 -> $50.00)
+      - Risk caps: max_order_usd == 100.0, max_daily_exposure_usd == 301.0
+      - Weekly Autopilot uses DUAL_ATM_PULLBACK_V1 + weekly_ens_ref3_aligned with sfp-* isolation
+        and concurrent Daily ($50) + Weekly ($100) orders are never capped or blocked.
+    """
+    app = create_app(data_dir=tmp_path / "dual_budget_silver")
+    with TestClient(app) as client:
+        # 1. Verify fresh defaults on Kalshi & Autopilot
+        k_st = client.get("/api/kalshi/status").json()
+        assert k_st["max_order_usd"] == 100.0
+        assert k_st["max_daily_exposure_usd"] == 301.0
+
+        ap_st = client.get("/api/autopilot/status").json()
+        ap_cfg = ap_st["config"]
+        assert ap_cfg["daily_enabled"] is True
+        assert ap_cfg["weekly_enabled"] is True
+        assert ap_cfg["daily_chain_id"] == "ens_ref3_aligned"
+        assert ap_cfg["weekly_chain_id"] == "weekly_ens_ref3_aligned"
+        assert ap_cfg["max_budget_usd"] == 50.0
+        assert ap_cfg["weekly_max_budget_usd"] == 100.0
+        assert ap_cfg["auto_sync_sheets"] is False
+
+        # 2. Upload 94-col Silver dataset with both DAILY and WEEKLY rows
+        ds_bytes = _build_94col_xlsx_bytes(
+            start_price=42.00,
+            settled_days=90,
+            pending_days=5,
+            include_weekly_rows=True,
+        )
+        r_up = client.post(
+            "/api/datasets/silver/upload",
+            files={
+                "file": (
+                    "silver_dual_budget.xlsx",
+                    ds_bytes,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+        assert r_up.status_code == 200
+        aud = r_up.json()["audit"]
+        d_target = aud["first_pending_date"]
+        w_target = aud["weekly_first_pending_date"]
+        assert d_target and w_target
+
+        # Mock live Kalshi public market discovery for KXSILVERD ($0.25 step) and KXSILVERW ($1.00 step)
+        mgr: KalshiTradingManager = app.state.kalshi_manager
+
+        def _fake_public_get(cache_key: str, endpoint_path: str, params=None, force_refresh=False):
+            p = params or {}
+            st = str(p.get("series_ticker") or "")
+            ev_t = str(p.get("event_ticker") or "")
+            if endpoint_path.endswith("/events"):
+                if st == "KXSILVERD":
+                    return {
+                        "events": [
+                            {
+                                "event_ticker": "KXSILVERD-26DEC2817",
+                                "series_ticker": "KXSILVERD",
+                                "title": f"Silver price on {d_target}?",
+                                "strike_date": f"{d_target}T22:00:00Z",
+                            }
+                        ]
+                    }
+                if st == "KXSILVERW":
+                    return {
+                        "events": [
+                            {
+                                "event_ticker": "KXSILVERW-27JAN0217",
+                                "series_ticker": "KXSILVERW",
+                                "title": f"Silver weekly price on {w_target}?",
+                                "strike_date": f"{w_target}T22:00:00Z",
+                            }
+                        ]
+                    }
+            if endpoint_path.endswith("/markets"):
+                if "KXSILVERW" in ev_t or st == "KXSILVERW":
+                    return {
+                        "markets": [
+                            {
+                                "ticker": "KXSILVERW-27JAN0217-T54",
+                                "event_ticker": "KXSILVERW-27JAN0217",
+                                "strike_type": "greater",
+                                "floor_strike": 54.0,
+                                "yes_bid": 60,
+                                "yes_ask": 64,
+                                "no_bid": 36,
+                                "no_ask": 40,
+                                "status": "active",
+                            },
+                            {
+                                "ticker": "KXSILVERW-27JAN0217-T55",
+                                "event_ticker": "KXSILVERW-27JAN0217",
+                                "strike_type": "greater",
+                                "floor_strike": 55.0,
+                                "yes_bid": 48,
+                                "yes_ask": 52,
+                                "no_bid": 48,
+                                "no_ask": 52,
+                                "status": "active",
+                            },
+                            {
+                                "ticker": "KXSILVERW-27JAN0217-T56",
+                                "event_ticker": "KXSILVERW-27JAN0217",
+                                "strike_type": "greater",
+                                "floor_strike": 56.0,
+                                "yes_bid": 36,
+                                "yes_ask": 40,
+                                "no_bid": 60,
+                                "no_ask": 64,
+                                "status": "active",
+                            },
+                        ]
+                    }
+                return {
+                    "markets": [
+                        {
+                            "ticker": "KXSILVERD-26DEC2817-T54.75",
+                            "event_ticker": "KXSILVERD-26DEC2817",
+                            "strike_type": "greater",
+                            "floor_strike": 54.75,
+                            "yes_bid": 60,
+                            "yes_ask": 64,
+                            "no_bid": 36,
+                            "no_ask": 40,
+                            "status": "active",
+                        },
+                        {
+                            "ticker": "KXSILVERD-26DEC2817-T55",
+                            "event_ticker": "KXSILVERD-26DEC2817",
+                            "strike_type": "greater",
+                            "floor_strike": 55.0,
+                            "yes_bid": 48,
+                            "yes_ask": 52,
+                            "no_bid": 48,
+                            "no_ask": 52,
+                            "status": "active",
+                        },
+                        {
+                            "ticker": "KXSILVERD-26DEC2817-T55.25",
+                            "event_ticker": "KXSILVERD-26DEC2817",
+                            "strike_type": "greater",
+                            "floor_strike": 55.25,
+                            "yes_bid": 36,
+                            "yes_ask": 40,
+                            "no_bid": 60,
+                            "no_ask": 64,
+                            "status": "active",
+                        },
+                    ]
+                }
+            return {}
+
+        monkeypatch.setattr(mgr, "_cached_public_get", _fake_public_get)
+
+        # 3. Verify /api/kalshi/markets uses $50.00 base on Daily KXSILVERD and $100.00 base on Weekly KXSILVERW
+        import json as _json
+
+        q_daily = _json.dumps({"profile_id": "silver", "timeframe": "daily", "target_date": d_target})
+        r_m_daily = client.get(f"/api/kalshi/markets?q={q_daily}")
+        assert r_m_daily.status_code == 200
+        md_json = r_m_daily.json()
+        assert md_json["daily_max_budget_usd"] == 50.0
+        assert md_json["weekly_max_budget_usd"] == 100.0
+        assert md_json["active_horizon_budget_usd"] == 50.0
+        assert md_json["sizing_context"]["max_order_usd"] == 50.0
+        d_mult = md_json["sizing_context"]["sizing_multiplier"]
+        assert md_json["sizing_context"]["effective_max_order_usd"] == round(50.0 * d_mult, 2)
+
+        q_weekly = _json.dumps({"profile_id": "silver", "timeframe": "weekly", "target_date": w_target})
+        r_m_weekly = client.get(f"/api/kalshi/markets?q={q_weekly}")
+        assert r_m_weekly.status_code == 200
+        mw_json = r_m_weekly.json()
+        assert mw_json["daily_max_budget_usd"] == 50.0
+        assert mw_json["weekly_max_budget_usd"] == 100.0
+        assert mw_json["active_horizon_budget_usd"] == 100.0
+        assert mw_json["sizing_context"]["max_order_usd"] == 100.0
+        w_mult = mw_json["sizing_context"]["sizing_multiplier"]
+        assert mw_json["sizing_context"]["effective_max_order_usd"] == round(100.0 * w_mult, 2)
+
+        # 4. Verify explicit 3/3 ($100 / $50) and 2/3 ($50 / $25) DUAL_ATM_PULLBACK_V1 sizing + concurrent execution
+        w_mkts = mw_json["markets"]
+        d_mkts = md_json["markets"]
+
+        plan_w_3of3 = mgr._select_dual_atm_pullback_pair(
+            markets=w_mkts,
+            predicted_dir="UP",
+            bankroll_usd=1010.0,
+            max_order_usd=100.0,
+            remaining_daily_exposure_usd=301.0,
+            consensus_sizing={"tier": "FULL", "vote_ratio_label": "3/3", "effective_multiplier": 1.0},
+            signal_win_prob=0.90,
+        )
+        assert plan_w_3of3["available"] is True
+        assert plan_w_3of3["recommended_budget_usd"] == 100.0
+        assert 95.0 <= plan_w_3of3["total_cost_usd"] <= 100.0
+
+        plan_w_2of3 = mgr._select_dual_atm_pullback_pair(
+            markets=w_mkts,
+            predicted_dir="UP",
+            bankroll_usd=1010.0,
+            max_order_usd=100.0,
+            remaining_daily_exposure_usd=301.0,
+            consensus_sizing={"tier": "CAUTIOUS", "vote_ratio_label": "2/3", "effective_multiplier": 0.5},
+            signal_win_prob=0.90,
+        )
+        assert plan_w_2of3["available"] is True
+        assert plan_w_2of3["recommended_budget_usd"] == 50.0
+        assert 46.0 <= plan_w_2of3["total_cost_usd"] <= 50.0
+
+        plan_d_3of3 = mgr._select_dual_atm_pullback_pair(
+            markets=d_mkts,
+            predicted_dir="UP",
+            bankroll_usd=1010.0,
+            max_order_usd=50.0,
+            remaining_daily_exposure_usd=301.0,
+            consensus_sizing={"tier": "FULL", "vote_ratio_label": "3/3", "effective_multiplier": 1.0},
+            signal_win_prob=0.90,
+        )
+        assert plan_d_3of3["available"] is True
+        assert plan_d_3of3["recommended_budget_usd"] == 50.0
+        assert 46.0 <= plan_d_3of3["total_cost_usd"] <= 50.0
+
+        plan_d_2of3 = mgr._select_dual_atm_pullback_pair(
+            markets=d_mkts,
+            predicted_dir="UP",
+            bankroll_usd=1010.0,
+            max_order_usd=50.0,
+            remaining_daily_exposure_usd=301.0,
+            consensus_sizing={"tier": "CAUTIOUS", "vote_ratio_label": "2/3", "effective_multiplier": 0.5},
+            signal_win_prob=0.90,
+        )
+        assert plan_d_2of3["available"] is True
+        assert plan_d_2of3["recommended_budget_usd"] == 25.0
+        assert 22.0 <= plan_d_2of3["total_cost_usd"] <= 25.0
+
+        # Execute concurrent $100 Weekly + $50 Daily DRY_RUN baskets and verify neither is capped by $301 daily exposure
+        exec_w = mgr.execute_dual_atm_pullback_basket(
+            mode="dry_run",
+            legs=[
+                {
+                    "role": lg["role"],
+                    "ticker": lg["ticker"],
+                    "side": lg["side"],
+                    "count": lg["contracts"],
+                    "price_cents": lg["price_cents"],
+                    "bid_cents": lg.get("bid_cents"),
+                    "current_ask_cents": lg.get("current_ask_cents"),
+                    "target_limit_cents": lg.get("target_limit_cents"),
+                    "cancel_after_et": lg.get("cancel_after_et"),
+                }
+                for lg in plan_w_3of3["legs"]
+            ],
+            target_date=w_target,
+            predicted_dir="UP",
+            max_budget_cap_usd=100.0,
+            sleep_fn=lambda _: None,
+        )
+        assert exec_w["legs_executed"] == 2
+        assert all(str(r["order"]["client_order_id"]).startswith("sfp-") for r in exec_w["results"])
+
+        exec_d = mgr.execute_dual_atm_pullback_basket(
+            mode="dry_run",
+            legs=[
+                {
+                    "role": lg["role"],
+                    "ticker": lg["ticker"],
+                    "side": lg["side"],
+                    "count": lg["contracts"],
+                    "price_cents": lg["price_cents"],
+                    "bid_cents": lg.get("bid_cents"),
+                    "current_ask_cents": lg.get("current_ask_cents"),
+                    "target_limit_cents": lg.get("target_limit_cents"),
+                    "cancel_after_et": lg.get("cancel_after_et"),
+                }
+                for lg in plan_d_3of3["legs"]
+            ],
+            target_date=d_target,
+            predicted_dir="UP",
+            max_budget_cap_usd=50.0,
+            sleep_fn=lambda _: None,
+        )
+        assert exec_d["legs_executed"] == 2
+        assert all(str(r["order"]["client_order_id"]).startswith("sfp-") for r in exec_d["results"])

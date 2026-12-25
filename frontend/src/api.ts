@@ -21,6 +21,8 @@ import {
   ManualDayResponse,
   ManualFilterInput,
   OptimizerResponse,
+  PriceSyncResponse,
+  PriceSyncStatus,
   PriorityChain,
   TimeframeMode,
   WeeklyScheduleResponse,
@@ -591,6 +593,18 @@ export const api = {
     a.click();
     a.remove();
     window.URL.revokeObjectURL(url);
+  },
+
+  // ---- Autonomous Daily SI=F Silver Price Sync API (17:00 America/New_York) ----
+  getPriceSyncStatus(): Promise<{ ok: boolean; price_sync: PriceSyncStatus }> {
+    return requestJson('/api/prices/status');
+  },
+
+  syncSilverPrices(profile_id?: string): Promise<PriceSyncResponse> {
+    return requestJson('/api/prices/sync', {
+      method: 'POST',
+      body: JSON.stringify(profile_id ? { profile_id } : {}),
+    });
   },
 };
 

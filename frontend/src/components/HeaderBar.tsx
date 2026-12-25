@@ -13,7 +13,14 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
-import { ActiveTab, DatasetAudit, DatasetProfile, PriorityChain, TimeframeMode } from '../types';
+import {
+  ActiveTab,
+  DatasetAudit,
+  DatasetProfile,
+  PriceSyncStatus,
+  PriorityChain,
+  TimeframeMode,
+} from '../types';
 import { useCollapsibleGlobal } from './CollapsibleBox';
 
 interface Props {
@@ -25,6 +32,9 @@ interface Props {
   onToggleIncludeToday: () => void;
   onSync: () => void;
   isSyncing: boolean;
+  onSyncPrices?: () => void;
+  isSyncingPrices?: boolean;
+  priceSyncStatus?: PriceSyncStatus | null;
   onUploadFile: (file: File) => void;
   isUploading: boolean;
   onOpenSettings: () => void;
@@ -56,6 +66,9 @@ export const HeaderBar: React.FC<Props> = ({
   onToggleIncludeToday,
   onSync,
   isSyncing,
+  onSyncPrices,
+  isSyncingPrices = false,
+  priceSyncStatus = null,
   onUploadFile,
   isUploading,
   onOpenSettings,
@@ -89,6 +102,22 @@ export const HeaderBar: React.FC<Props> = ({
   const weeklyPending = audit?.weekly_pending_rows ?? 0;
   const dailySeries = activeProfile?.kalshi_daily_series || 'KXSILVERD';
   const weeklySeries = activeProfile?.kalshi_weekly_series || 'KXSILVERW';
+  const latestSettledLabel =
+    priceSyncStatus?.last_settled_date || audit?.last_settled_date || '—';
+  const priceSyncHasError = priceSyncStatus?.last_status === 'ERROR';
+  const priceSyncTooltip = [
+    'موتور آپدیت خودکار روزانه قیمت نقره (SI=F · سشن ۱۷:۰۰ America/New_York)',
+    `زمان‌بند پس‌زمینه سرور: ${(priceSyncStatus?.scheduled_times_et || ['17:05', '17:20', '18:00']).join(' / ')} ET + پیش از اجرای اتوپایلوت`,
+    `آخرین کندل تسویه‌شده: ${latestSettledLabel}${
+      priceSyncStatus?.last_settled_close ? ` ($${priceSyncStatus.last_settled_close})` : ''
+    }`,
+    priceSyncStatus?.last_sync_et
+      ? `آخرین بررسی خودکار/دستی: ${priceSyncStatus.last_sync_et}`
+      : 'آماده سینک خودکار و دستی (بدون دست زدن به ستون‌های نجومی، GEO-FIG و جمتریا)',
+    priceSyncStatus?.last_message || '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   return (
     <header className="border-b border-cyan-200/80 bg-gradient-to-b from-slate-50 to-white shadow-2xs">
@@ -144,13 +173,42 @@ export const HeaderBar: React.FC<Props> = ({
             </button>
           </div>
 
-          <div className="hidden xl:flex items-center gap-2 text-[11px] text-slate-200">
-            <span className="inline-flex items-center gap-1 rounded-md bg-cyan-950/90 border border-cyan-500/40 px-2 py-0.5 text-cyan-200 font-extrabold">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-200">
+            <span
+              data-testid="price-sync-status-pill"
+              title={priceSyncTooltip}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 font-bold ${
+                priceSyncHasError
+                  ? 'bg-rose-950/90 border-rose-500/60 text-rose-200'
+                  : 'bg-emerald-950/90 border-emerald-500/50 text-emerald-200'
+              }`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  priceSyncHasError ? 'bg-rose-400' : 'bg-emerald-400 animate-pulse'
+                }`}
+              />
+              <span>SI=F خودکار ۱۷:۰۰ NY</span>
+              <span className="text-emerald-400/70">·</span>
+              <span>
+                تسویه تا{' '}
+                <b dir="ltr" className="font-mono ltr-num text-white">
+                  {latestSettledLabel}
+                </b>
+              </span>
+              {priceSyncStatus?.last_sync_et && (
+                <span dir="ltr" className="hidden 2xl:inline font-mono text-[10px] text-emerald-300/90">
+                  ({priceSyncStatus.last_sync_et.slice(11, 19)} ET)
+                </span>
+              )}
+            </span>
+
+            <span className="hidden xl:inline-flex items-center gap-1 rounded-md bg-cyan-950/90 border border-cyan-500/40 px-2 py-0.5 text-cyan-200 font-extrabold">
               <span dir="ltr" className="font-mono">XAGUSD · Silver</span>
               <span>· نقره</span>
             </span>
             {isWeekly ? (
-              <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-800/90 border border-slate-600/60 px-2.5 py-0.5 text-slate-200 font-bold">
+              <span className="hidden 2xl:inline-flex items-center gap-1.5 rounded-md bg-slate-800/90 border border-slate-600/60 px-2.5 py-0.5 text-slate-200 font-bold">
                 <span>افق کامل هفته دوشنبه تا جمعه نقره · جمع خام بدون ضریب تعطیلات</span>
                 <span className="text-slate-400">|</span>
                 <span dir="ltr" className="font-mono text-cyan-300">
@@ -158,7 +216,7 @@ export const HeaderBar: React.FC<Props> = ({
                 </span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-800/90 border border-slate-700 px-2.5 py-0.5 text-slate-200 font-semibold">
+              <span className="hidden 2xl:inline-flex items-center gap-1.5 rounded-md bg-slate-800/90 border border-slate-700 px-2.5 py-0.5 text-slate-200 font-semibold">
                 <span>افق روزانه نقره کالشی ($0.25 T-Strike)</span>
                 <span className="text-slate-500">|</span>
                 <span dir="ltr" className="font-mono text-cyan-300">
@@ -289,6 +347,22 @@ export const HeaderBar: React.FC<Props> = ({
           </label>
 
           <div className="h-5 w-px bg-slate-200 mx-1 hidden md:block" />
+
+          {/* Autonomous Daily SI=F 17:00 NY Price Sync Button (Zero Mutation of Astro / GEO-FIG / Gematria) */}
+          {onSyncPrices && (
+            <button
+              id="sync-prices-btn"
+              data-testid="sync-prices-btn"
+              type="button"
+              onClick={onSyncPrices}
+              disabled={isSyncingPrices || !audit}
+              title={priceSyncTooltip}
+              className="h-8 px-2.5 rounded-md text-xs font-extrabold border border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 flex items-center gap-1.5 transition disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 text-emerald-700 ${isSyncingPrices ? 'animate-spin' : ''}`} />
+              <span>{isSyncingPrices ? 'دریافت SI=F...' : 'آپدیت قیمت SI=F'}</span>
+            </button>
+          )}
 
           {/* Sync Read-Only from Google Sheets */}
           <button

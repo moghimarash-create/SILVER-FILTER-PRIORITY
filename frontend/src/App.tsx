@@ -23,6 +23,7 @@ import {
   KalshiScalingMode,
   ManualDayResponse,
   ManualFilterInput,
+  PriceSyncStatus,
   PriorityChain,
   TimeframeMode,
   WeeklyScheduleResponse,
@@ -105,8 +106,10 @@ export const App: React.FC = () => {
   const [includePending52, setIncludePending52] = useState<boolean>(true);
   const [weeklyData, setWeeklyData] = useState<WeeklyScheduleResponse | null>(null);
 
-  // Sync / Upload / Settings / Auth Lock / AutoPilot Header Badge states
+  // Sync / Upload / Settings / Auth Lock / AutoPilot Header Badge & SI=F Price Sync states
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isSyncingPrices, setIsSyncingPrices] = useState(false);
+  const [priceSyncStatus, setPriceSyncStatus] = useState<PriceSyncStatus | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -138,6 +141,9 @@ export const App: React.FC = () => {
         executionMode: st.config?.execution_mode || 'DRY_RUN',
         openPositionsCount: Number(st.open_positions_count || 0),
       });
+      if (st.price_sync) {
+        setPriceSyncStatus(st.price_sync);
+      }
     } catch {
       // Non-fatal badge poll
     }
@@ -213,14 +219,16 @@ export const App: React.FC = () => {
 
   const loadInitial = useCallback(async () => {
     try {
-      const [schemaRes, profRes, dailyChainRes, weeklyChainRes, authRes, apRes] = await Promise.all([
-        api.getSchema(),
-        api.getProfiles(),
-        api.getPriorityChains('daily'),
-        api.getPriorityChains('weekly'),
-        api.getAuthStatus().catch(() => ({ auth_enabled: false, authenticated: true })),
-        api.getAutoPilotStatus().catch(() => null),
-      ]);
+      const [schemaRes, profRes, dailyChainRes, weeklyChainRes, authRes, apRes, psRes] =
+        await Promise.all([
+          api.getSchema(),
+          api.getProfiles(),
+          api.getPriorityChains('daily'),
+          api.getPriorityChains('weekly'),
+          api.getAuthStatus().catch(() => ({ auth_enabled: false, authenticated: true })),
+          api.getAutoPilotStatus().catch(() => null),
+          api.getPriceSyncStatus().catch(() => null),
+        ]);
       setAuthEnabled(Boolean(authRes.auth_enabled));
       if (apRes) {
         setAutoPilotBadge({
@@ -228,6 +236,12 @@ export const App: React.FC = () => {
           executionMode: apRes.config?.execution_mode || 'DRY_RUN',
           openPositionsCount: Number(apRes.open_positions_count || 0),
         });
+        if (apRes.price_sync) {
+          setPriceSyncStatus(apRes.price_sync);
+        }
+      }
+      if (psRes?.price_sync) {
+        setPriceSyncStatus(psRes.price_sync);
       }
       setAllColumns(schemaRes.columns);
       setProfiles(profRes.profiles);
@@ -491,6 +505,34 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleSyncPrices = async () => {
+    setIsSyncingPrices(true);
+    try {
+      const res = await api.syncSilverPrices(activeProfileId);
+      if (res.price_sync) {
+        setPriceSyncStatus(res.price_sync);
+      }
+      if (res.audit) {
+        const prevSettled = audit?.last_settled_date;
+        setAudit(res.audit);
+        if (
+          timeframe === 'daily' &&
+          res.updated &&
+          res.audit.last_settled_date &&
+          (targetDate === prevSettled || res.newly_settled_dates.includes(targetDate))
+        ) {
+          handleSelectTargetDate(res.audit.last_settled_date);
+        }
+      }
+      await Promise.all([refreshAuto(), refreshWeekly(), refreshManual()]);
+      notify(res.message);
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : 'خطا در آپدیت قیمت روزانه نقره (SI=F)', true);
+    } finally {
+      setIsSyncingPrices(false);
+    }
+  };
+
   const handleUploadFile = async (file: File) => {
     setIsUploading(true);
     try {
@@ -692,6 +734,9 @@ export const App: React.FC = () => {
           }}
           onSync={handleSync}
           isSyncing={isSyncing}
+          onSyncPrices={handleSyncPrices}
+          isSyncingPrices={isSyncingPrices}
+          priceSyncStatus={priceSyncStatus}
           onUploadFile={handleUploadFile}
           isUploading={isUploading}
           onOpenSettings={() => setSettingsOpen(true)}

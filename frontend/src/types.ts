@@ -1257,6 +1257,9 @@ export interface KalshiLiveMarketsResponse {
   down_twins: number;
   consensus_sizing_enabled?: boolean;
   consensus_sizing?: ConsensusSizingMeta;
+  daily_max_budget_usd?: number;
+  weekly_max_budget_usd?: number;
+  active_horizon_budget_usd?: number;
   sizing_context: {
     mode: KalshiExecutionMode;
     bankroll_usd: number;
@@ -1293,6 +1296,61 @@ export interface KalshiOrderbookResponse {
   total_no_bid_depth: number;
 }
 
+// ---- Autonomous Daily SI=F Silver Price Sync Types (17:00 America/New_York) ----
+export interface PriceSyncStatus {
+  symbol: string;
+  session_close_rule: string;
+  auto_schedule_enabled: boolean;
+  scheduled_times_et: string[];
+  pre_autopilot_sync_enabled: boolean;
+  now_utc: string;
+  now_et: string;
+  settled_cutoff_date: string;
+  last_sync_utc: string | null;
+  last_sync_et: string | null;
+  last_trigger: string | null;
+  last_status: string;
+  last_error: string | null;
+  last_message: string;
+  last_settled_date: string | null;
+  last_settled_close: string | null;
+  last_newly_settled_dates: string[];
+  last_pruned_holiday_dates: string[];
+  pending_daily_count: number | null;
+  settled_daily_count: number | null;
+}
+
+export interface PriceSyncResponse {
+  ok: boolean;
+  updated: boolean;
+  profile_id: string;
+  symbol: string;
+  trigger: string;
+  settled_cutoff: string;
+  newly_settled_count: number;
+  newly_settled_dates: string[];
+  newly_settled_rows: Array<{
+    date: string;
+    open_price: string;
+    close_price: string;
+    price_change: string;
+    daily_pric: string;
+    return_pct: string;
+    actual_dir: string;
+    bar_count?: number;
+  }>;
+  pruned_holiday_count: number;
+  pruned_holiday_dates: string[];
+  weekly_updated_count: number;
+  latest_settled_date: string | null;
+  latest_settled_close: string | null;
+  pending_daily_count: number;
+  settled_daily_count: number;
+  message: string;
+  price_sync: PriceSyncStatus;
+  audit: DatasetAudit | null;
+}
+
 // ---- Autonomous Background AutoPilot & Tab 5 Daily Position Reports Types ----
 export type AutoPilotExecutionMode = 'DRY_RUN' | 'LIVE';
 export type AutoPilotMinConsensus = 'ANY' | 'CAUTIOUS' | 'STRONG' | 'FULL';
@@ -1314,6 +1372,7 @@ export interface AutoPilotConfig {
   max_ask_cents?: number;
   max_spread_cents?: number;
   max_budget_usd: number;
+  weekly_max_budget_usd?: number;
   consensus_sizing_enabled: boolean;
   maker_first_enabled?: boolean;
   auto_tp_enabled: boolean;
@@ -1385,6 +1444,7 @@ export interface AutoPilotStatusResponse {
   strategy_badge_fa?: string;
   config: AutoPilotConfig;
   phase2_telemetry?: AutoPilotPhase2Telemetry | null;
+  price_sync?: PriceSyncStatus | null;
   scheduler_running: boolean;
   kalshi_connected: boolean;
   now_utc: string;

@@ -53,8 +53,8 @@ DEMO_PRIMARY_BASE_URL = "https://external-api.demo.kalshi.co/trade-api/v2"
 DEMO_FALLBACK_BASE_URL = "https://demo-api.kalshi.co/trade-api/v2"
 
 DEFAULT_PAPER_BANKROLL_USD = 1000.0
-DEFAULT_MAX_ORDER_USD = 50.0
-DEFAULT_MAX_DAILY_EXPOSURE_USD = 200.0
+DEFAULT_MAX_ORDER_USD = 100.0
+DEFAULT_MAX_DAILY_EXPOSURE_USD = 301.0
 
 STRATEGY4_ID = "strategy_4_adaptive_hybrid_freeroll"
 STRATEGY4_BADGE_FA = "🎯 هیبرید تطبیقی (14¢–62¢) + خروج Free-Roll"

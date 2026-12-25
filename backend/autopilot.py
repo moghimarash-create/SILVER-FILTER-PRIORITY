@@ -125,7 +125,7 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
     "enabled": False,
     "execution_mode": "DRY_RUN",
     "daily_enabled": True,
-    "weekly_enabled": False,
+    "weekly_enabled": True,
     "daily_chain_id": "ens_ref3_aligned",
     "weekly_chain_id": "weekly_ens_ref3_aligned",
     "entry_window_start_et": "20:00",
@@ -138,6 +138,7 @@ DEFAULT_AUTOPILOT_CONFIG: Dict[str, Any] = {
     "max_ask_cents": DEFAULT_MAX_ASK_CENTS,
     "max_spread_cents": DEFAULT_MAX_SPREAD_CENTS,
     "max_budget_usd": 50.0,
+    "weekly_max_budget_usd": 100.0,
     "consensus_sizing_enabled": True,
     "maker_first_enabled": True,
     "auto_tp_enabled": False,
@@ -271,12 +272,14 @@ class AutoPilotScheduler:
         smart_engine: SmartNarrowingEngine,
         kalshi_manager: KalshiTradingManager,
         sync_profile_fn: Optional[Callable[[str], Dict[str, Any]]] = None,
+        price_updater: Optional[Any] = None,
     ) -> None:
         self.storage = storage
         self.engine = engine
         self.smart_engine = smart_engine
         self.kalshi_manager = kalshi_manager
         self.sync_profile_fn = sync_profile_fn
+        self.price_updater = price_updater
 
         self.data_dir = storage.data_dir
         self.config_file = self.data_dir / "autopilot_config.json"
@@ -484,12 +487,32 @@ class AutoPilotScheduler:
             max_budget = float(
                 candidate.get("max_budget_usd")
                 if candidate.get("max_budget_usd") is not None
-                else 50.0
+                else (
+                    candidate.get("daily_max_budget_usd")
+                    if candidate.get("daily_max_budget_usd") is not None
+                    else 50.0
+                )
             )
         except (TypeError, ValueError):
-            raise ValueError("سقف بودجه دلاری سبد باید عدد معتبر باشد.")
+            raise ValueError("سقف بودجه دلاری روزانه سبد باید عدد معتبر باشد.")
         if math.isnan(max_budget) or math.isinf(max_budget) or max_budget < 1.0 or max_budget > 100000.0:
-            raise ValueError("سقف بودجه دلاری سبد باید حداقل ۱ دلار باشد.")
+            raise ValueError("سقف بودجه دلاری روزانه سبد باید حداقل ۱ دلار باشد.")
+
+        try:
+            weekly_max_budget = float(
+                candidate.get("weekly_max_budget_usd")
+                if candidate.get("weekly_max_budget_usd") is not None
+                else 100.0
+            )
+        except (TypeError, ValueError):
+            raise ValueError("سقف بودجه دلاری هفتگی (KXSILVERW) باید عدد معتبر باشد.")
+        if (
+            math.isnan(weekly_max_budget)
+            or math.isinf(weekly_max_budget)
+            or weekly_max_budget < 1.0
+            or weekly_max_budget > 100000.0
+        ):
+            raise ValueError("سقف بودجه دلاری هفتگی (KXSILVERW) باید حداقل ۱ دلار باشد.")
 
         try:
             t1_weight = float(
@@ -539,7 +562,7 @@ class AutoPilotScheduler:
             "enabled": bool(candidate.get("enabled", False)),
             "execution_mode": mode_raw,
             "daily_enabled": bool(candidate.get("daily_enabled", True)),
-            "weekly_enabled": bool(candidate.get("weekly_enabled", False)),
+            "weekly_enabled": bool(candidate.get("weekly_enabled", True)),
             "daily_chain_id": daily_cid,
             "weekly_chain_id": weekly_cid,
             "entry_window_start_et": start_hm,
@@ -552,6 +575,7 @@ class AutoPilotScheduler:
             "max_ask_cents": max_ask_c,
             "max_spread_cents": max_spread_c,
             "max_budget_usd": round(max_budget, 2),
+            "weekly_max_budget_usd": round(weekly_max_budget, 2),
             "consensus_sizing_enabled": cs_flag,
             "maker_first_enabled": bool(candidate.get("maker_first_enabled", True)),
             "auto_tp_enabled": bool(candidate.get("auto_tp_enabled", False)),
@@ -2304,14 +2328,40 @@ class AutoPilotScheduler:
             _, cutoff_mins = _parse_hhmm_minutes(cfg["entry_window_cutoff_et"], "cutoff")
             clock_in_window = _is_ny_clock_in_window(now_et_dt, start_mins, cutoff_mins)
 
+            is_manual_run_now = trigger_source == "RUN_NOW"
+            should_evaluate_entries = bool(cfg["enabled"]) or is_manual_run_now
+
+            # Step 0: Autonomous 17:00 NY SI=F candle sync (17:05 / 17:20 / 18:00 ET slots + pre-Autopilot catch-up)
+            price_sync_summary: Optional[Dict[str, Any]] = None
+            if self.price_updater is not None:
+                try:
+                    ps_res = self.price_updater.maybe_run_scheduled_or_pre_autopilot(
+                        now_utc=dt_now,
+                        is_pre_autopilot=should_evaluate_entries,
+                    )
+                    if ps_res is not None:
+                        price_sync_summary = ps_res
+                        if ps_res.get("updated"):
+                            self._push_event(
+                                "INFO",
+                                str(
+                                    ps_res.get("message")
+                                    or f"آپدیت خودکار قیمت SI=F انجام شد (تسویه تا {ps_res.get('latest_settled_date')})."
+                                ),
+                                now_utc=dt_now,
+                            )
+                except Exception as exc:
+                    self._push_event(
+                        "WARN",
+                        f"هشدار در آپدیت خودکار قیمت روزانه SI=F (ادامه با دیتاست فعلی): {exc}",
+                        now_utc=dt_now,
+                    )
+
             # Step A: Always monitor, mark-to-market, Auto-TP & settle open positions
             reconcile_summary = self.reconcile_open_positions(now_utc=dt_now)
 
             # Finalize any WAITING_FOR_EDGE records whose target_date entry_window_cutoff_dt has truly passed
             self._finalize_expired_waiting_reports(dt_now, cfg=cfg)
-
-            is_manual_run_now = trigger_source == "RUN_NOW"
-            should_evaluate_entries = bool(cfg["enabled"]) or is_manual_run_now
 
             timeframe_outcomes: Dict[str, Any] = {}
 
@@ -2321,6 +2371,7 @@ class AutoPilotScheduler:
                     "timestamp_et": now_et_str,
                     "trigger_source": trigger_source,
                     "in_entry_window": clock_in_window,
+                    "price_sync": price_sync_summary,
                     "reconcile": reconcile_summary,
                     "entry_evaluated": False,
                     "reason": "اتوپایلوت خاموش است (فقط پایش و تسویه پوزیشن‌های باز انجام شد).",
@@ -2411,6 +2462,7 @@ class AutoPilotScheduler:
                 "trigger_source": trigger_source,
                 "in_entry_window": any_in_target_window if active_timeframes else clock_in_window,
                 "ignore_time_window": ignore_time_window,
+                "price_sync": price_sync_summary,
                 "reconcile": reconcile_summary,
                 "entry_evaluated": any_entry_evaluated,
                 "timeframes": timeframe_outcomes,
@@ -2885,6 +2937,14 @@ class AutoPilotScheduler:
             else None
         )
 
+        k_st = self.kalshi_manager.get_public_status()
+        tf_base_budget = (
+            float(cfg.get("weekly_max_budget_usd", 100.0))
+            if timeframe == "weekly"
+            else float(cfg.get("max_budget_usd", 50.0))
+        )
+        eff_max_budget = round(min(tf_base_budget, float(k_st["max_order_usd"])), 2)
+
         # Run strict Walk-Forward (`include_today=False` -> `Date < Target` / `Week_End_Date < Target`)
         auto_res = self.smart_engine.run_auto_for_target(
             profile_id=prof["id"],
@@ -2903,6 +2963,7 @@ class AutoPilotScheduler:
             reference_chains=chains_state["chains"],
             ensemble_id=ens_id,
             consensus_sizing_enabled=cs_enabled,
+            max_order_usd=eff_max_budget,
         )
 
         kalshi_targets = auto_res["kalshi_targets"]
@@ -2931,6 +2992,7 @@ class AutoPilotScheduler:
                 reference_chains=chains_state["chains"],
                 ensemble_id=ens_id,
                 consensus_sizing_enabled=cs_enabled,
+                max_order_usd=eff_max_budget,
             )["kalshi_targets"]
             if timeframe == "daily":
                 r_upd["base_price_source"] = "kalshi_implied_spot"
@@ -2949,8 +3011,6 @@ class AutoPilotScheduler:
         max_ask_c = int(cfg.get("max_ask_cents", DEFAULT_MAX_ASK_CENTS))
         max_spread_c = int(cfg.get("max_spread_cents", DEFAULT_MAX_SPREAD_CENTS))
         runner_tp_c = cfg.get("runner_tp_cents")
-        k_st = self.kalshi_manager.get_public_status()
-        eff_max_budget = round(min(float(cfg["max_budget_usd"]), float(k_st["max_order_usd"])), 2)
 
         has_fixed_daily_p0 = bool(timeframe == "daily" and locked_daily_p0 and locked_daily_p0 > 0)
 
@@ -4548,11 +4608,17 @@ class AutoPilotScheduler:
             now_et_str=now_et_full,
         )
         k_status = self.kalshi_manager.get_public_status()
+        price_sync_status = (
+            self.price_updater.get_status(now_utc=dt_now)
+            if self.price_updater is not None
+            else None
+        )
         return {
             "strategy_id": DUAL_PULLBACK_STRATEGY_ID,
             "strategy_badge_fa": DUAL_PULLBACK_BADGE_FA,
             "config": cfg,
             "phase2_telemetry": phase2_telemetry,
+            "price_sync": price_sync_status,
             "scheduler_running": self._scheduler_running,
             "kalshi_connected": bool(k_status.get("connected")),
             "now_utc": dt_now.isoformat(),

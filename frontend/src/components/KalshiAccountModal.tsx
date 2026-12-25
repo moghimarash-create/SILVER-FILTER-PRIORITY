@@ -28,12 +28,12 @@ export const KalshiAccountModal: React.FC<Props> = ({
   const [env, setEnv] = useState<'prod' | 'demo'>(status?.env || 'prod');
   const [apiKeyId, setApiKeyId] = useState<string>('');
   const [privateKeyPem, setPrivateKeyPem] = useState<string>('');
-  const [maxOrderUsd, setMaxOrderUsd] = useState<string>(String(status?.max_order_usd ?? 50));
+  const [maxOrderUsd, setMaxOrderUsd] = useState<string>(String(status?.max_order_usd ?? 100));
   const [maxDailyUsd, setMaxDailyUsd] = useState<string>(
-    String(status?.max_daily_exposure_usd ?? 200)
+    String(status?.max_daily_exposure_usd ?? 301)
   );
   const [paperBankrollUsd, setPaperBankrollUsd] = useState<string>(
-    String(status?.paper_bankroll_usd ?? 1000)
+    String(status?.paper_bankroll_usd ?? 1010)
   );
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [deleting, setDeleting] = useState<boolean>(false);
@@ -47,9 +47,9 @@ export const KalshiAccountModal: React.FC<Props> = ({
   useEffect(() => {
     if (!isOpen || !status) return;
     setEnv(status.env || 'prod');
-    setMaxOrderUsd(String(status.max_order_usd ?? 50));
-    setMaxDailyUsd(String(status.max_daily_exposure_usd ?? 200));
-    setPaperBankrollUsd(String(status.paper_bankroll_usd ?? 1000));
+    setMaxOrderUsd(String(status.max_order_usd ?? 100));
+    setMaxDailyUsd(String(status.max_daily_exposure_usd ?? 301));
+    setPaperBankrollUsd(String(status.paper_bankroll_usd ?? 1010));
     setFeedback(null);
   }, [isOpen, status]);
 
@@ -77,9 +77,9 @@ export const KalshiAccountModal: React.FC<Props> = ({
         api_key_id: apiKeyId.trim() || undefined,
         private_key_pem: privateKeyPem.trim() || undefined,
         env,
-        max_order_usd: Math.max(1, Number(maxOrderUsd) || 50),
-        max_daily_exposure_usd: Math.max(1, Number(maxDailyUsd) || 200),
-        paper_bankroll_usd: Math.max(10, Number(paperBankrollUsd) || 1000),
+        max_order_usd: Math.max(1, Number(maxOrderUsd) || 100),
+        max_daily_exposure_usd: Math.max(1, Number(maxDailyUsd) || 301),
+        paper_bankroll_usd: Math.max(10, Number(paperBankrollUsd) || 1010),
         test_connection: true,
       });
       setApiKeyId('');

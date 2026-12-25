@@ -238,7 +238,7 @@ export const DailyReportTab: React.FC<Props> = ({
     enabled: false,
     execution_mode: 'DRY_RUN',
     daily_enabled: true,
-    weekly_enabled: false,
+    weekly_enabled: true,
     daily_chain_id: 'ens_ref3_aligned',
     weekly_chain_id: 'weekly_ens_ref3_aligned',
     entry_window_start_et: '20:00',
@@ -247,9 +247,10 @@ export const DailyReportTab: React.FC<Props> = ({
     min_consensus_level: 'CAUTIOUS',
     min_net_edge_cents: 2.0,
     max_budget_usd: 50.0,
+    weekly_max_budget_usd: 100.0,
     consensus_sizing_enabled: true,
     auto_tp_enabled: false,
-    auto_sync_sheets: true,
+    auto_sync_sheets: false,
     anchor_two_tranche_enabled: true,
     tranche1_weight: 0.6,
     anti_chase_max_atr: 0.6,
@@ -1098,14 +1099,58 @@ export const DailyReportTab: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Col 4: Min Net Edge, Max Budget, 2-Tranche & Anti-Chase Safety Switches */}
+          {/* Col 4: Daily $50 & Weekly $100 Budgets, Min Net Edge, 2-Tranche & Anti-Chase Safety Switches */}
           <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 space-y-2.5">
-            <div className="font-extrabold text-slate-900">۴. بودجه، ۲ قسط لنگرمحور و محافظ ATR</div>
+            <div className="font-extrabold text-slate-900">۴. بودجه روزانه ($50) / هفتگی ($100) و محافظ ATR</div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-1.5">
+              <div>
+                <label className="block text-[10px] font-bold text-cyan-800 mb-0.5">
+                  بودجه روزانه ($)
+                </label>
+                <input
+                  dir="ltr"
+                  type="number"
+                  min={1}
+                  step="1"
+                  value={configDraft.max_budget_usd}
+                  onChange={(e) =>
+                    setConfigDraft((prev) => ({
+                      ...prev,
+                      max_budget_usd: Math.max(1, Number(e.target.value) || 50),
+                    }))
+                  }
+                  data-testid="autopilot-max-budget-input"
+                  title="بودجه پایه هر مارکت روزانه KXSILVERD (توافق ۳/۳ = ۱۰۰٪ · ۲/۳ = ۵۰٪)"
+                  className="h-8 w-full rounded-lg border border-cyan-400 bg-white px-2 font-mono text-xs font-extrabold text-center ltr-num"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-indigo-800 mb-0.5">
+                  بودجه هفتگی ($)
+                </label>
+                <input
+                  dir="ltr"
+                  type="number"
+                  min={1}
+                  step="1"
+                  value={configDraft.weekly_max_budget_usd ?? 100}
+                  onChange={(e) =>
+                    setConfigDraft((prev) => ({
+                      ...prev,
+                      weekly_max_budget_usd: Math.max(1, Number(e.target.value) || 100),
+                    }))
+                  }
+                  data-testid="autopilot-weekly-max-budget-input"
+                  title="بودجه پایه هر مارکت هفتگی KXSILVERW (توافق ۳/۳ = ۱۰۰٪ = $100 · ۲/۳ = ۵۰٪ = $50)"
+                  className="h-8 w-full rounded-lg border border-indigo-400 bg-white px-2 font-mono text-xs font-extrabold text-center ltr-num"
+                />
+              </div>
+
               <div>
                 <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
-                  Min Net Edge (¢)
+                  Min Edge (¢)
                 </label>
                 <input
                   dir="ltr"
@@ -1124,27 +1169,17 @@ export const DailyReportTab: React.FC<Props> = ({
                   className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2 font-mono text-xs font-extrabold text-center ltr-num"
                 />
               </div>
-
-              <div>
-                <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
-                  سقف بودجه سبد ($)
-                </label>
-                <input
-                  dir="ltr"
-                  type="number"
-                  min={1}
-                  step="1"
-                  value={configDraft.max_budget_usd}
-                  onChange={(e) =>
-                    setConfigDraft((prev) => ({
-                      ...prev,
-                      max_budget_usd: Math.max(1, Number(e.target.value) || 50),
-                    }))
-                  }
-                  data-testid="autopilot-max-budget-input"
-                  className="h-8 w-full rounded-lg border border-slate-300 bg-white px-2 font-mono text-xs font-extrabold text-center ltr-num"
-                />
-              </div>
+            </div>
+            <div className="text-[10px] text-slate-600 font-semibold leading-snug">
+              روزانه <span className="font-mono">KXSILVERD</span>:{' '}
+              <b className="font-mono ltr-num text-cyan-800">
+                3/3=${configDraft.max_budget_usd.toFixed(0)} · 2/3=${(configDraft.max_budget_usd * 0.5).toFixed(0)}
+              </b>{' '}
+              | هفتگی <span className="font-mono">KXSILVERW</span>:{' '}
+              <b className="font-mono ltr-num text-indigo-800">
+                3/3=${(configDraft.weekly_max_budget_usd ?? 100).toFixed(0)} · 2/3=$
+                {((configDraft.weekly_max_budget_usd ?? 100) * 0.5).toFixed(0)}
+              </b>
             </div>
 
             <div className="grid grid-cols-3 gap-1.5">

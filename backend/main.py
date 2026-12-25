@@ -48,6 +48,7 @@ from .schema import COLUMNS_94, CORE_3X3_COLUMNS, DRAWER_TITLES, GROUP_TITLES, K
 from .smart_narrowing import SmartNarrowingEngine
 from .storage import StorageManager
 from .kalshi_client import KalshiTradingManager
+from .price_updater import SilverPriceUpdater
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
@@ -661,6 +662,8 @@ class AutoPilotConfigRequest(BaseModel):
     max_ask_cents: Optional[int] = None
     max_spread_cents: Optional[int] = None
     max_budget_usd: Optional[float] = None
+    daily_max_budget_usd: Optional[float] = None
+    weekly_max_budget_usd: Optional[float] = None
     consensus_sizing_enabled: Optional[bool] = None
     smart_sizing_enabled: Optional[bool] = None
     maker_first_enabled: Optional[bool] = None
@@ -678,11 +681,20 @@ class AutoPilotRunNowRequest(BaseModel):
     reset_day_lock: bool = False
 
 
+class PriceSyncRequest(BaseModel):
+    profile_id: Optional[str] = None
+
+
 def create_app(data_dir: Optional[Path] = None) -> FastAPI:
     storage = StorageManager(data_dir=data_dir)
     engine = DuckDBEngine()
     smart_engine = SmartNarrowingEngine()
     kalshi_manager = KalshiTradingManager(data_dir=storage.data_dir)
+    price_updater = SilverPriceUpdater(
+        storage=storage,
+        engine=engine,
+        smart_engine=smart_engine,
+    )
 
     def _autopilot_sync_sheets(profile_id: str) -> Dict[str, Any]:
         if os.environ.get("PYTEST_CURRENT_TEST"):
@@ -708,7 +720,27 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         smart_engine=smart_engine,
         kalshi_manager=kalshi_manager,
         sync_profile_fn=_autopilot_sync_sheets,
+        price_updater=price_updater,
     )
+
+    def _resolve_horizon_max_order_usd(
+        timeframe: Optional[str] = "daily",
+        override_usd: Optional[float] = None,
+    ) -> Tuple[float, float, float]:
+        """Return `(effective_horizon_budget_usd, daily_budget_usd, weekly_budget_usd)` capped by `kalshi_manager.max_order_usd`."""
+        k_st_loc = kalshi_manager.get_public_status()
+        hard_cap = float(k_st_loc["max_order_usd"])
+        ap_cfg_loc = autopilot.get_config()
+        d_bud = float(ap_cfg_loc.get("max_budget_usd", 50.0))
+        w_bud = float(ap_cfg_loc.get("weekly_max_budget_usd", 100.0))
+        tf_norm = str(timeframe or "daily").strip().lower()
+        base_bud = (
+            float(override_usd)
+            if (override_usd is not None and float(override_usd) >= 1.0)
+            else (w_bud if tf_norm == "weekly" else d_bud)
+        )
+        eff_bud = round(min(base_bud, hard_cap), 2)
+        return eff_bud, d_bud, w_bud
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -729,6 +761,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
     app.state.engine = engine
     app.state.smart_engine = smart_engine
     app.state.kalshi_manager = kalshi_manager
+    app.state.price_updater = price_updater
     app.state.autopilot = autopilot
 
     app.add_middleware(
@@ -919,7 +952,50 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
             "active_profile_id": active_id,
             "has_service_account_env": bool(os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()),
             "dataset": audit,
+            "price_sync": price_updater.get_status(),
             "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
+
+    # ---- Autonomous Daily SI=F Silver Price Sync Endpoints (17:00 America/New_York) ----
+    @app.get("/api/prices/status")
+    def api_prices_status() -> Dict[str, Any]:
+        return {"ok": True, "price_sync": price_updater.get_status()}
+
+    @app.post("/api/prices/sync")
+    def api_prices_sync(
+        payload: Optional[PriceSyncRequest] = Body(default=None),
+    ) -> Dict[str, Any]:
+        req_pid = payload.profile_id if payload is not None else None
+        try:
+            sync_res = price_updater.sync_prices(
+                profile_id=req_pid,
+                trigger="MANUAL_API",
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"خطا در آپدیت خودکار قیمت نقره (SI=F): {exc}")
+
+        if not sync_res.get("ok"):
+            raise HTTPException(
+                status_code=502,
+                detail=str(sync_res.get("error") or sync_res.get("message") or "خطا در دریافت قیمت SI=F"),
+            )
+
+        reconcile_res: Optional[Dict[str, Any]] = None
+        if sync_res.get("updated"):
+            try:
+                reconcile_res = autopilot.reconcile_open_positions()
+            except Exception:
+                reconcile_res = None
+
+        pid_resolved = str(sync_res.get("profile_id") or storage.load_profiles_state()["active_profile_id"])
+        pq_path = storage.parquet_path(pid_resolved)
+        audit = engine.get_dataset_audit(pid_resolved, pq_path) if pq_path.exists() else None
+        return {
+            "ok": True,
+            **sync_res,
+            "price_sync": price_updater.get_status(),
+            "reconcile": reconcile_res,
+            "audit": audit,
         }
 
     @app.get("/api/schema")
@@ -1523,6 +1599,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         prof, pq_path = _resolve_active_parquet(payload.profile_id)
         chains_state = storage.load_chains_state(timeframe=payload.timeframe)
         k_st = kalshi_manager.get_public_status()
+        eff_horizon_budget, _, _ = _resolve_horizon_max_order_usd(payload.timeframe)
         res = smart_engine.query_manual_day(
             profile_id=prof["id"],
             parquet_path=pq_path,
@@ -1545,7 +1622,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
             reference_chains=chains_state["chains"],
             consensus_sizing_enabled=payload.consensus_sizing_enabled,
             simulator_market_cents=payload.simulator_market_cents,
-            max_order_usd=float(k_st["max_order_usd"]),
+            max_order_usd=eff_horizon_budget,
             bankroll_usd=float(k_st["paper_available_usd"]),
         )
         return {"ok": True, "profile_id": prof["id"], **res}
@@ -1580,6 +1657,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         ord_m = payload.order_mode or target_chain.get("order_mode", "priority")
         badge = payload.method_badge or target_chain.get("method_badge", "SILVER-DAILY-90+")
         k_st = kalshi_manager.get_public_status()
+        eff_horizon_budget, _, _ = _resolve_horizon_max_order_usd(payload.timeframe)
 
         res = smart_engine.run_auto_for_target(
             profile_id=prof["id"],
@@ -1602,7 +1680,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
             ensemble_id=ens_id,
             consensus_sizing_enabled=payload.consensus_sizing_enabled,
             simulator_market_cents=payload.simulator_market_cents,
-            max_order_usd=float(k_st["max_order_usd"]),
+            max_order_usd=eff_horizon_budget,
             bankroll_usd=float(k_st["paper_available_usd"]),
         )
         return {"ok": True, "profile_id": prof["id"], **res}
@@ -1791,6 +1869,11 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
         daily_series = str(prof.get("kalshi_daily_series") or DAILY_SERIES_TICKER)
         weekly_series = str(prof.get("kalshi_weekly_series") or WEEKLY_SERIES_TICKER)
         chains_state = storage.load_chains_state(timeframe=eff_timeframe)
+        raw_budget_ov = extra.get("max_budget_usd")
+        req_budget_ov = float(raw_budget_ov) if raw_budget_ov is not None else None
+        eff_board_budget, daily_cfg_budget, weekly_cfg_budget = _resolve_horizon_max_order_usd(
+            eff_timeframe, req_budget_ov
+        )
 
         # Resolve leak-free Excel twins (`Date < Target`, `N = N_UP + N_DOWN`) for either Manual AutoFilter or Auto Priority Chain
         if eff_source == "manual":
@@ -1812,6 +1895,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
                 timeframe=eff_timeframe,
                 reference_chains=chains_state["chains"],
                 consensus_sizing_enabled=eff_cs_enabled,
+                max_order_usd=eff_board_budget,
             )
             kalshi_targets = man_res["kalshi_targets"]
             resolved_date = man_res["target_date"]
@@ -1835,6 +1919,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
                     live_implied_spot=live_spot,
                     reference_chains=chains_state["chains"],
                     consensus_sizing_enabled=eff_cs_enabled,
+                    max_order_usd=eff_board_budget,
                 )["kalshi_targets"]
         else:
             target_chain, ens_id = _resolve_target_chain_for_run(
@@ -1878,6 +1963,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
                 reference_chains=chains_state["chains"],
                 ensemble_id=ens_id,
                 consensus_sizing_enabled=eff_cs_enabled,
+                max_order_usd=eff_board_budget,
             )
             kalshi_targets = auto_res["kalshi_targets"]
             resolved_date = auto_res["target_date"]
@@ -1902,6 +1988,7 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
                     reference_chains=chains_state["chains"],
                     ensemble_id=ens_id,
                     consensus_sizing_enabled=eff_cs_enabled,
+                    max_order_usd=eff_board_budget,
                 )["kalshi_targets"]
 
         live_bal: Optional[float] = None
@@ -1924,8 +2011,16 @@ def create_app(data_dir: Optional[Path] = None) -> FastAPI:
             recompute_targets_fn=_recompute_targets if eff_base_price is None else None,
             consensus_sizing=active_consensus_sizing,
             consensus_sizing_enabled=eff_cs_enabled,
+            max_order_usd_override=eff_board_budget,
         )
-        return {"ok": True, "profile_id": prof["id"], **board}
+        return {
+            "ok": True,
+            "profile_id": prof["id"],
+            "daily_max_budget_usd": daily_cfg_budget,
+            "weekly_max_budget_usd": weekly_cfg_budget,
+            "active_horizon_budget_usd": eff_board_budget,
+            **board,
+        }
 
     @app.get("/api/kalshi/orderbook/{ticker}")
     def api_kalshi_orderbook(

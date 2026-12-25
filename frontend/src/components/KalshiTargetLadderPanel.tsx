@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import {
+  AutoPilotConfig,
   ConsensusSizingMeta,
   ConsensusSizingTier,
   DUAL_PULLBACK_BADGE_FA,
@@ -220,6 +221,12 @@ export const KalshiTargetLadderPanel: React.FC<Props> = ({
   const [kalshiStatus, setKalshiStatus] = useState<KalshiStatusResponse | null>(null);
   const [portfolio, setPortfolio] = useState<KalshiPortfolioResponse | null>(null);
   const [liveBoard, setLiveBoard] = useState<KalshiLiveMarketsResponse | null>(null);
+  const [autoPilotCfg, setAutoPilotCfg] = useState<AutoPilotConfig | null>(null);
+  const [dailyBudgetDraft, setDailyBudgetDraft] = useState<string>('50');
+  const [weeklyBudgetDraft, setWeeklyBudgetDraft] = useState<string>('100');
+  const [weeklyEnabledDraft, setWeeklyEnabledDraft] = useState<boolean>(true);
+  const [budgetDirty, setBudgetDirty] = useState<boolean>(false);
+  const [savingBudgets, setSavingBudgets] = useState<boolean>(false);
   const [loadingBoard, setLoadingBoard] = useState<boolean>(false);
   const [panelFeedback, setPanelFeedback] = useState<{ msg: string; isError: boolean } | null>(
     null
@@ -272,12 +279,20 @@ export const KalshiTargetLadderPanel: React.FC<Props> = ({
 
   const refreshStatusAndPortfolio = useCallback(async () => {
     try {
-      const [st, pf] = await Promise.all([
+      const [st, pf, apSt] = await Promise.all([
         api.getKalshiStatus(),
         api.getKalshiPortfolio(profileId),
+        api.getAutoPilotStatus().catch(() => null),
       ]);
       setKalshiStatus(st);
       setPortfolio(pf);
+      if (apSt?.config) {
+        setAutoPilotCfg(apSt.config);
+        setDailyBudgetDraft(String(apSt.config.max_budget_usd ?? 50));
+        setWeeklyBudgetDraft(String(apSt.config.weekly_max_budget_usd ?? 100));
+        setWeeklyEnabledDraft(Boolean(apSt.config.weekly_enabled));
+        setBudgetDirty(false);
+      }
       if (!st.connected) {
         setExecutionMode('dry_run');
       }
@@ -514,7 +529,48 @@ export const KalshiTargetLadderPanel: React.FC<Props> = ({
     );
   }, [executionMode, kalshiStatus, portfolio]);
 
-  const activeMaxOrderUsd = kalshiStatus?.max_order_usd ?? 50;
+  const resolvedDailyBudgetUsd =
+    liveBoard?.daily_max_budget_usd ?? autoPilotCfg?.max_budget_usd ?? 50;
+  const resolvedWeeklyBudgetUsd =
+    liveBoard?.weekly_max_budget_usd ?? autoPilotCfg?.weekly_max_budget_usd ?? 100;
+  const hardOrderCapUsd = kalshiStatus?.max_order_usd ?? 100;
+  const activeMaxOrderUsd = Math.min(
+    hardOrderCapUsd,
+    liveBoard?.active_horizon_budget_usd ??
+      (isWeekly ? resolvedWeeklyBudgetUsd : resolvedDailyBudgetUsd)
+  );
+
+  const handleSaveDualBudgets = async () => {
+    const nextDaily = Math.max(1, Number(dailyBudgetDraft) || 50);
+    const nextWeekly = Math.max(1, Number(weeklyBudgetDraft) || 100);
+    setSavingBudgets(true);
+    try {
+      const res = await api.saveAutoPilotConfig({
+        max_budget_usd: nextDaily,
+        weekly_max_budget_usd: nextWeekly,
+        weekly_enabled: weeklyEnabledDraft,
+      });
+      setAutoPilotCfg(res.config);
+      setDailyBudgetDraft(String(res.config.max_budget_usd));
+      setWeeklyBudgetDraft(String(res.config.weekly_max_budget_usd ?? nextWeekly));
+      setWeeklyEnabledDraft(Boolean(res.config.weekly_enabled));
+      setBudgetDirty(false);
+      setLegOverridesByTicker({});
+      await Promise.all([refreshStatusAndPortfolio(), refreshLiveMarkets(true)]);
+      emitFeedback(
+        `بودجه روزانه KXSILVERD ($${res.config.max_budget_usd.toFixed(2)}) و بودجه هفتگی KXSILVERW ($${(
+          res.config.weekly_max_budget_usd ?? nextWeekly
+        ).toFixed(2)} · ${res.config.weekly_enabled ? 'فعال' : 'غیرفعال'}) ذخیره شد.`
+      );
+    } catch (err: unknown) {
+      emitFeedback(
+        err instanceof Error ? err.message : 'خطا در ذخیره بودجه روزانه/هفتگی اتوپایلوت',
+        true
+      );
+    } finally {
+      setSavingBudgets(false);
+    }
+  };
 
   const view = useMemo(
     () =>
@@ -1492,6 +1548,107 @@ export const KalshiTargetLadderPanel: React.FC<Props> = ({
               </span>
               <span className="text-[10px] text-slate-600">
                 (رتبه‌بندی کوانت بر پایه EV/$ و خروج Free-Roll)
+              </span>
+            </div>
+          </div>
+
+          {/* 1b. Dual Horizon Base Budget & Weekly Autopilot Configuration Bar (KXSILVERD $50 vs KXSILVERW $100) */}
+          <div
+            data-testid="kalshi-dual-horizon-budget-bar"
+            className="rounded-xl border border-cyan-300/80 bg-gradient-to-l from-cyan-50/90 via-white to-indigo-50/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2.5 text-xs"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-300 bg-white px-2.5 py-1 shadow-2xs">
+                <span className="font-extrabold text-cyan-950">
+                  بودجه روزانه (<span className="font-mono">{dailySeriesLabel}</span>) $:
+                </span>
+                <input
+                  dir="ltr"
+                  type="number"
+                  min={1}
+                  step="1"
+                  value={dailyBudgetDraft}
+                  onChange={(e) => {
+                    setDailyBudgetDraft(e.target.value);
+                    setBudgetDirty(true);
+                  }}
+                  data-testid="autorun-daily-budget-input"
+                  className="h-6 w-16 rounded border border-cyan-400 bg-cyan-50/50 px-1.5 font-mono text-xs font-extrabold text-center text-slate-950 ltr-num"
+                />
+                <span className="text-[10px] font-bold text-slate-600 font-mono ltr-num">
+                  (3/3=${(Math.max(1, Number(dailyBudgetDraft) || 50)).toFixed(0)} · 2/3=$
+                  {(Math.max(1, Number(dailyBudgetDraft) || 50) * 0.5).toFixed(0)})
+                </span>
+              </div>
+
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-white px-2.5 py-1 shadow-2xs">
+                <span className="font-extrabold text-indigo-950">
+                  بودجه هفتگی (<span className="font-mono">{weeklySeriesLabel}</span>) $:
+                </span>
+                <input
+                  dir="ltr"
+                  type="number"
+                  min={1}
+                  step="1"
+                  value={weeklyBudgetDraft}
+                  onChange={(e) => {
+                    setWeeklyBudgetDraft(e.target.value);
+                    setBudgetDirty(true);
+                  }}
+                  data-testid="autorun-weekly-budget-input"
+                  className="h-6 w-16 rounded border border-indigo-400 bg-indigo-50/50 px-1.5 font-mono text-xs font-extrabold text-center text-slate-950 ltr-num"
+                />
+                <span className="text-[10px] font-bold text-slate-600 font-mono ltr-num">
+                  (3/3=${(Math.max(1, Number(weeklyBudgetDraft) || 100)).toFixed(0)} · 2/3=$
+                  {(Math.max(1, Number(weeklyBudgetDraft) || 100) * 0.5).toFixed(0)})
+                </span>
+              </div>
+
+              <label className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50/90 px-2.5 py-1 font-extrabold text-indigo-950 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={weeklyEnabledDraft}
+                  onChange={(e) => {
+                    setWeeklyEnabledDraft(e.target.checked);
+                    setBudgetDirty(true);
+                  }}
+                  data-testid="autorun-weekly-enabled-toggle"
+                  className="accent-indigo-600 h-3.5 w-3.5"
+                />
+                <span>
+                  اتوپایلوت هفتگی <span className="font-mono">{weeklySeriesLabel}</span>{' '}
+                  {weeklyEnabledDraft ? 'فعال ✓' : 'غیرفعال'}
+                </span>
+              </label>
+
+              <button
+                type="button"
+                onClick={handleSaveDualBudgets}
+                disabled={savingBudgets}
+                data-testid="autorun-save-budgets-btn"
+                className={`h-7 px-3 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 transition shadow-2xs disabled:opacity-50 ${
+                  budgetDirty
+                    ? 'bg-cyan-700 hover:bg-cyan-600 text-white'
+                    : 'bg-slate-800 hover:bg-slate-700 text-cyan-200'
+                }`}
+              >
+                <span>{savingBudgets ? 'ذخیره...' : 'ذخیره بودجه روزانه/هفتگی'}</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+              <span className="rounded bg-white border border-slate-300 px-2 py-0.5 text-slate-700">
+                بودجه پایه افق فعلی ({isWeekly ? weeklySeriesLabel : dailySeriesLabel}):{' '}
+                <b className="font-mono ltr-num text-slate-950">
+                  ${activeMaxOrderUsd.toFixed(2)}
+                </b>
+              </span>
+              <span className="rounded bg-white border border-slate-300 px-2 py-0.5 text-slate-700">
+                سقف سفارش/روز کالشی:{' '}
+                <b className="font-mono ltr-num text-slate-950">
+                  ${hardOrderCapUsd.toFixed(0)} / $
+                  {(kalshiStatus?.max_daily_exposure_usd ?? 301).toFixed(0)}
+                </b>
               </span>
             </div>
           </div>
@@ -3108,7 +3265,7 @@ export const KalshiTargetLadderPanel: React.FC<Props> = ({
       <KalshiOrderConfirmModal
         isOpen={orderDraft !== null}
         mode={executionMode}
-        maxOrderUsd={kalshiStatus?.max_order_usd ?? 50}
+        maxOrderUsd={hardOrderCapUsd}
         draft={orderDraft}
         onClose={() => setOrderDraft(null)}
         onExecuted={(msg) => {
